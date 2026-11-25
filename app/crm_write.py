@@ -408,6 +408,50 @@ class CrmWriter:
             logger.warning("заявку %s дописать не вышло: %s", order_id, exc)
             return False
 
+    def order_snapshot(self, order_id: str) -> dict[str, Any]:
+        """Заявка как она сейчас в CRM: поля, связи (тип транспорта, этап, причина поражения), название, номер.
+        Только чтение."""
+        data = self._client.get(f"orders/{order_id}", include="transport-type,stage,loss-reason")
+        item = data["data"]
+        attrs = item.get("attributes") or {}
+        by_type = {"transport-types": "transport-type", "order-stages": "stage", "order-loss-reasons": "loss-reason"}
+        rels: dict[str, str] = {}
+        for inc in data.get("included") or []:
+            rel = by_type.get(inc.get("type"))
+            if rel:
+                rels[rel] = ((inc.get("attributes") or {}).get("name") or "").strip()
+        return {"id": str(item["id"]), "number": attrs.get("number"), "name": attrs.get("name") or "",
+                "customs": attrs.get("customs") or {}, "rels": rels, "transport": rels.get("transport-type", ""),
+                "created_at": attrs.get("created-at") or ""}
+
+    def set_order_fields(self, order_id: str, customs: dict[str, Any],
+                         relations: dict[str, str] | None = None) -> tuple[bool, str]:
+        """Записать в заявку поля со страницы обучения. Возвращает (записано, причина отказа).
+
+        Пишем только то, что передали (пустое отброшено ещё в `training_fields.to_crm`).
+        Связи (тип транспорта, этап, причина поражения) ставятся отдельными запросами к
+        `orders/{id}/relationships/<имя>`: через атрибуты их не поставить.
+        """
+        from app.training_fields import REL_TYPES
+        relations = relations or {}
+        if self.dry_run:
+            return False, "запись в CRM выключена"
+        if not customs and not relations:
+            return False, "нечего записывать"
+        try:
+            if customs:
+                self._client.patch(f"orders/{order_id}", {"data": {
+                    "type": "orders", "id": str(order_id), "attributes": {"customs": customs}}})
+            for rel, rid in relations.items():
+                self._client.patch(f"orders/{order_id}/relationships/{rel}",
+                                   {"data": {"type": REL_TYPES[rel], "id": str(rid)}})
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("заявка %s: поля со страницы обучения не записались: %s", order_id, exc)
+            return False, f"CRM отклонила запись: {exc}"
+        logger.info("заявка %s: записаны поля %s%s", order_id, ", ".join(sorted(customs)),
+                    (" + связи " + ", ".join(sorted(relations))) if relations else "")
+        return True, ""
+
     def update_contact_customs(self, contact_id: str, customs: dict[str, Any]) -> bool:
         """Дописать кастомные поля контакта (не заявки) — например, ABC-разметку.
 

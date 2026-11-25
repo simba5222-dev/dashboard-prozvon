@@ -1,0 +1,14 @@
+[Unit]
+Description=Дашборд: записи и длительность новых звонков для страницы обучения
+After=network-online.target
+OnFailure=dashboard-training-sync-alert.service
+
+[Service]
+Type=oneshot
+# Под agent: ходит на офисный сервер по ssh за историей ВАТС и записями; запись в базу делает sudo -u claude.
+User=agent
+Group=claude
+UMask=0002
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/scripts/training_sync.sh
+TimeoutStartSec=10min

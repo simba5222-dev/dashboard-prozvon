@@ -1,91 +1,401 @@
-{% extends "base.html" %}
-{% block title %}Обучение распознавания — порция {{ batch }}{% endblock %}
-
-{% block extra_style %}
-<style>
-.prog{display:flex;flex-wrap:wrap;gap:6px 22px;align-items:center;padding:11px 15px;margin-bottom:16px;
-  background:var(--surface);border:1px solid var(--line);border-radius:3px;font-size:13px}
-.prog b{font-size:15px}
-.rules{margin:0 0 16px;padding:10px 13px;border-left:3px solid var(--accent);background:var(--sunken);
-  font-size:13px;line-height:1.6;color:var(--ink-2)}
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Обучение сервиса — прослушка звонков</title>
+<style>{% include '_pay_style.html' %}
+/* Страница обучения (24.11.2026): повторяет вид CRM — список слева, карточка заявки справа, поля как в Synergy. */
+.work{display:grid;grid-template-columns:300px 1fr;min-height:calc(100vh - 190px)}
+@media(max-width:980px){.work{grid-template-columns:1fr}}
+.list{border-right:1px solid var(--line);overflow-y:auto;max-height:calc(100vh - 190px);background:#fff}
+.li{padding:12px 18px;border-bottom:1px solid var(--line);cursor:pointer;display:grid;gap:3px}
+.li:hover{background:var(--sel)}
+.li.on{background:var(--sel);box-shadow:inset 3px 0 0 var(--accent)}
+.li .t{display:flex;justify-content:space-between;gap:8px;font-weight:600;font-size:15px}
+.li .s{font-size:13px;color:var(--ink2)}
+.li .m{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--ink3)}
+.st{font-size:11px;padding:2px 9px;border-radius:10px;background:#eceef2;color:var(--ink2);white-space:nowrap}
+.st.done{background:#d9f2d6;color:#1e7b1e}.st.draft{background:#fff3e0;color:#b86e00}.st.skip{background:#eee;color:#999}
+.st.crm{background:#e0ebff;color:#1f4fc2}.st.ai{background:#efe3ff;color:#6a2fb8}.st.ad{background:#e3f4ff;color:#14679a}
+.detail{padding:20px 28px 40px;overflow-y:auto;max-height:calc(100vh - 190px)}
+.detail h2{margin:0 0 4px;font-size:21px}
+.sub{color:var(--ink2);font-size:14px}
+.empty2{padding:80px 20px;text-align:center;color:var(--ink2);font-size:16px}
+audio{width:100%;margin:12px 0 6px;height:44px}
+.tabs{display:flex;gap:4px;margin:14px 0 4px;border-bottom:1px solid var(--line)}
+.tab{border:0;background:none;padding:10px 16px;font-size:15px;font-weight:600;color:var(--ink2);border-bottom:3px solid transparent}
+.tab.on{color:var(--ink);border-bottom-color:var(--accent)}
+.orderbox{margin:14px 0;padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:#fafbfc;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;font-size:14px}
+.orderbox b{font-size:16px}
+.orderbox input{font:inherit;border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-width:210px}
+.orderbox .warn{color:var(--warn)}
+.grid{display:grid;grid-template-columns:1fr;gap:0;margin-top:6px}
+.cols{display:grid;grid-template-columns:minmax(360px,1fr) minmax(430px,1.1fr);gap:26px;margin-top:14px;align-items:start}
+@media(max-width:1250px){.cols{grid-template-columns:1fr}}
+.colbox{min-width:0}.colbox>h3{margin:0 0 8px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink3);font-weight:700}
+#coltext{position:sticky;top:0}
+.fr{display:grid;grid-template-columns:170px 1fr;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid #f0f1f4}
+.fr.wide{grid-column:1/-1}
+.fr label{color:var(--ink);font-size:14.5px}
+.fr label small{display:block;color:var(--ink3);font-size:11.5px;margin-top:1px}
+.fr input,.fr select,.fr textarea{font:inherit;font-size:14.5px;width:100%;border:1px solid transparent;border-radius:8px;padding:8px 10px;background:#f4f5f7;color:var(--ink);outline:0}
+.fr input:focus,.fr select:focus,.fr textarea:focus{border-color:var(--accent);background:#fff}
+.fr textarea{resize:vertical;min-height:40px}
+.fr.chg input,.fr.chg select,.fr.chg textarea{border-color:#7fa6ff;background:#f0f5ff}
+.fr .was{grid-column:2;font-size:12px;color:var(--ink3);margin-top:-4px}
+.fr.bad input,.fr.bad select{border-color:var(--stop)}
+.tree{display:grid;gap:6px;width:100%}
+.chips2{display:flex;flex-wrap:wrap;gap:5px;min-height:6px}
+.chip2{display:inline-flex;align-items:center;gap:6px;background:#e0ebff;color:#1f4fc2;border-radius:14px;padding:4px 6px 4px 11px;font-size:13px}
+.chip2 button{border:0;background:#c6d8fb;color:#1f4fc2;border-radius:50%;width:18px;height:18px;line-height:16px;font-size:13px;padding:0;cursor:pointer}
+.vbox{margin:12px 0;padding:12px 16px;border:1px solid #e3d5ff;border-radius:12px;background:#f8f3ff;font-size:14px}
+.vbox .row{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}
+.vbox select,.vbox input{font:inherit;border:1px solid var(--line);border-radius:8px;padding:7px 10px;background:#fff}
+.vbox input{flex:1;min-width:180px}
+.btn-ok{border:1px solid #1e7b1e;background:#fff;color:#1e7b1e;border-radius:8px;padding:8px 14px;font-weight:600}
+.btn-bad{border:1px solid #c62d2d;background:#fff;color:#c62d2d;border-radius:8px;padding:8px 14px;font-weight:600}
+.vst{font-weight:600}.vst.ok{color:#1e7b1e}.vst.wrong{color:#c62d2d}
+.st.bad{background:#fde1e1;color:#a02020}.st.okv{background:#d9f2d6;color:#1e7b1e}
+.bar2{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:18px}
+.btn-go{border:0;border-radius:8px;background:var(--green);color:#fff;padding:12px 26px;font-weight:600;font-size:15px}
+.btn-go:hover{background:#0f8a0f}.btn-go:disabled{background:#9cc79c;cursor:default}
+.btn-s{border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);padding:11px 18px;font-size:14px}
+.btn-s:hover{background:#f3f6fb}
+.res{margin-top:14px;padding:12px 16px;border-radius:10px;font-size:14px;line-height:1.5}
+.res.ok{background:#e6f6e4;color:#1d6b1d}.res.err{background:#fdeaea;color:#a02020}.res.mix{background:#fff6e0;color:#8a5a00}
+.res ul{margin:6px 0 0 18px;padding:0}
+textarea.tx{width:100%;height:calc(100vh - 520px);min-height:260px;font:13.5px/1.55 ui-monospace,Menlo,monospace;padding:10px 12px;border:1px solid var(--line);border-radius:10px;resize:vertical;box-sizing:border-box}
+.tags{display:flex;flex-wrap:wrap;gap:6px 18px;margin:10px 0;font-size:14px}.tags label{display:flex;gap:6px;align-items:center}
+.rules{font-size:13.5px;line-height:1.6;color:var(--ink2);background:#f3f7ff;border:1px solid #d6e3ff;border-radius:12px;padding:10px 14px;margin-bottom:12px}
 .rules ul{margin:4px 0 0;padding-left:18px}
-.item{border:1px solid var(--line);border-radius:3px;background:var(--surface);margin-bottom:14px}
-.item.done{border-left:4px solid var(--ok)}
-.item.skip{opacity:.55}
-.item-head{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:10px 14px;
-  border-bottom:1px solid var(--line);font-size:13px}
-.item-head .n{font-weight:600}
-.item-head .dim{color:var(--ink-3)}
-.item audio{width:100%;display:block;padding:8px 14px 0;box-sizing:border-box}
-.item form{padding:8px 14px 14px}
-.item textarea{width:100%;box-sizing:border-box;font:13.5px/1.55 ui-monospace,Menlo,monospace;
-  padding:9px 11px;border:1px solid var(--line);border-radius:3px;background:var(--surface);
-  color:var(--ink);resize:vertical}
-.tags{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0;font-size:13px}
-.tags label{display:flex;align-items:center;gap:5px}
-.btns{display:flex;flex-wrap:wrap;gap:8px}
-.btns button{font:inherit;cursor:pointer;padding:6px 14px;border-radius:3px;
-  border:1px solid var(--line-2);background:var(--surface-2);color:var(--ink)}
-.btns button.go{background:var(--accent);border-color:var(--accent);color:var(--surface)}
-.pillst{font-size:11px;padding:1px 7px;border-radius:2px;background:var(--sunken);color:var(--ink-3)}
-.pillst.done{background:var(--ok-soft);color:var(--ok)}
+.fbar{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;padding:10px 22px;border-bottom:1px solid var(--line);background:#fafbfc}
+.fbar input,.fbar select{font:inherit;font-size:13.5px;border:1px solid var(--line);border-radius:8px;padding:7px 10px;background:#fff;min-width:0}
+.fbar #q{flex:1;min-width:200px}
+.fbar button{font:inherit;font-size:13.5px;border:0;background:none;color:var(--accent);text-decoration:underline;cursor:pointer}
+.fbar .cnt{margin-left:auto;font-size:13px;color:var(--ink3);white-space:nowrap}
+.help2{margin:0 22px 12px;font-size:14px}
+.help2 summary{cursor:pointer;font-weight:600;color:var(--accent);padding:10px 0}
+.help2 ol{margin:4px 0 6px 20px;padding:0;line-height:1.7}
+.prog{margin-left:auto;font-size:13px;color:var(--ink2);display:flex;gap:18px}
+.prog b{color:var(--ink)}
 </style>
-{% endblock %}
-
-{% block content %}
-<div class="top"><h1>Обучение распознавания: поправить текст по звуку</h1></div>
-
-{% if not items %}
-<p class="dim">Звонков для обучения пока нет. Порцию готовит
-<span class="mono">scripts/training_batch.py</span> (под agent), загружает —
-<span class="mono">scripts/training_import.py</span> (под claude).</p>
-{% else %}
-<div class="prog">
-  <span>Порция <b>{{ batch }}</b>{% for b in batches %}{% if b != batch %} · <a href="{{ base }}/training?batch={{ b }}">{{ b }}</a>{% endif %}{% endfor %}</span>
-  <span>сделано <b>{{ batch_done_min }}</b> из {{ batch_total_min }} мин</span>
-  <span>всего исправлено <b>{{ done_hours }}</b> ч из {{ goal_hours }} ч</span>
+</head>
+<body>
+<div class="nav">
+  <div class="logo">ТЕХНО<small>РЕСУРС</small></div>
+  <a href="https://app.synergycrm.ru/orders" target="_blank" rel="noopener">Заявки</a>
+  <a href="https://app.synergycrm.ru/deals" target="_blank" rel="noopener">Сделки</a>
+  <a href="https://app.synergycrm.ru/contacts" target="_blank" rel="noopener">Контакты</a>
+  <a href="https://app.synergycrm.ru/companies" target="_blank" rel="noopener">Компании</a>
+  <a href="https://app.synergycrm.ru/diary" target="_blank" rel="noopener">Задачи</a>
+  <a class="on" href="#">Обучение сервиса</a>
+  <span class="sp"></span>
+  <span class="who" id="who">{{ user or "Сотрудник" }}</span>
 </div>
 
-<div class="rules">
-  <b>Как исправлять.</b> Слушаете запись и правите текст прямо в поле, оставляя формат строк
-  <span class="mono">[мм:сс] роль: текст</span> — метки времени нужны, чтобы потом нарезать звук на куски.
-  <ul>
-    <li>Пишите то, что <b>сказано</b>, а не «как правильно»: «моя каток надо» остаётся как есть.</li>
-    <li>Не разобрали слово — <span class="mono">[неразборчиво]</span>, не угадывайте.</li>
-    <li>Числа и сокращения пишите одинаково везде: цифрами («25000», «12 тонн»), «НДС», «юрлицо».</li>
-    <li>Отметьте «акцент» или «шум», если они мешали: это нужно, чтобы считать ошибки по группам.</li>
-    <li>Звонок личный (не по делу) — отметьте «личный разговор» и нажмите «Не брать».</li>
-    <li>Голос автоинформатора или робота («Канал «Звонки» с сайта», «оставайтесь на линии») — роль <span class="mono">система</span>, а не клиент.</li>
-    <li>Если роли «менеджер»/«клиент» перепутаны — отметьте «роли перепутаны», менять подписи не нужно.</li>
-  </ul>
-</div>
-
-{% for it in items %}
-<div class="item {{ it.status }}" id="c{{ it.call_uid }}">
-  <div class="item-head">
-    <span class="n">{{ loop.index }}.</span>
-    <span>{{ it.source }}</span>
-    <span class="dim">{{ (it.started_at or "")[:16]|replace("T", " ") }} UTC · {{ it.duration_sec }} с · {{ it.manager }}</span>
-    <span class="pillst {{ it.status }}">{{ {"new": "не начато", "draft": "в работе", "done": "готово", "skip": "не берём"}.get(it.status, it.status) }}</span>
-    <a class="dim" href="#c{{ it.call_uid }}">ссылка на звонок</a>
+<div class="page"><div class="panel">
+  <div class="bar">
+    <div class="views" id="views">
+      <button class="view on" data-f="todo">Ждут прослушки<span class="n" id="n-todo">0</span></button>
+      <button class="view" data-f="draft">В работе<span class="n" id="n-draft">0</span></button>
+      <button class="view" data-f="done">Готово<span class="n" id="n-done">0</span></button>
+      <button class="view" data-f="all">Все<span class="n" id="n-all">0</span></button>
+    </div>
+    <div class="prog"><span>исправлено <b id="p-hours">0</b> ч из <b id="p-goal">50</b> ч</span><span>заявок заполнено <b id="p-fields">0</b></span></div>
   </div>
-  <audio controls preload="none" src="{{ base }}/record/{{ it.call_uid }}.mp3"></audio>
-  <form method="post" action="{{ base }}/training/save">
-    <input type="hidden" name="call_uid" value="{{ it.call_uid }}">
-    <input type="hidden" name="batch" value="{{ batch }}">
-    <textarea name="corrected" rows="{{ it.rows }}">{{ it.text }}</textarea>
-    <div class="tags">
-      {% for tag, label in [("акцент", "акцент"), ("шум", "шум на линии"), ("роли_перепутаны", "роли перепутаны"), ("личный_разговор", "личный разговор")] %}
-      <label><input type="checkbox" name="tags" value="{{ tag }}" {% if tag in it.tag_list %}checked{% endif %}> {{ label }}</label>
-      {% endfor %}
-    </div>
-    <div class="btns">
-      <button class="go" name="status" value="done">Готово</button>
-      <button name="status" value="draft">Сохранить, не закончил</button>
-      <button name="status" value="skip">Не брать</button>
-    </div>
-  </form>
-</div>
-{% endfor %}
-{% endif %}
-{% endblock %}
+  <details class="help2"><summary>Что делать (кратко)</summary>
+    <ol>
+      <li>Выберите звонок слева и прослушайте запись.</li>
+      <li>Убедитесь, что справа показана нужная заявка. Если нет — нажмите «Найти заявку по звонку» или введите её номер.</li>
+      <li>Заполните поля заявки по тому, что услышали, и нажмите <b>«Записать в CRM»</b>: данные сразу попадут в заявку.</li>
+      <li>На вкладке «Текст звонка» поправьте расшифровку по звуку (как сказано, неясное — <span class="mono">[неразборчиво]</span>) и нажмите «Готово».</li>
+    </ol>
+  </details>
+  <div class="fbar">
+    <input id="q" placeholder="Поиск: номер заявки, менеджер, номер звонка…" autocomplete="off">
+    <select id="f-kind"><option value="">Все источники</option><option value="реклама">Реклама</option><option value="Создано ИИ">Заявка создана ИИ</option></select>
+    <select id="f-mgr"><option value="">Все менеджеры</option></select>
+    <select id="f-v"><option value="">Любая отметка</option><option value="none">Не отмечено</option><option value="ok">Верная</option><option value="wrong">Создана по ошибке</option></select>
+    <select id="f-crm"><option value="">Поля в CRM: любые</option><option value="no">не заполнены</option><option value="yes">заполнены</option></select>
+    <label class="sub">с <input type="date" id="f-since"></label><label class="sub">по <input type="date" id="f-until"></label>
+    <select id="f-sort"><option value="new">Сначала новые</option><option value="old">Сначала старые</option></select>
+    <button id="f-reset" type="button">Сбросить</button><span class="cnt" id="f-count"></span>
+  </div>
+  <div class="work">
+    <div class="list" id="list"></div>
+    <div class="detail" id="detail"><div class="empty2">Выберите звонок слева</div></div>
+  </div>
+</div></div>
+
+<script>
+const BASE = {{ base|tojson }};
+const FIELDS = {{ fields|tojson }};
+const ZERO = new Set({{ zero_ids|tojson }}.map(String));
+const TREE = {};
+FIELDS.filter(f => f.kind === "tree").forEach(f => { TREE[f.key] = {byId: {}, byLabel: {}}; f.options.forEach(o => { TREE[f.key].byId[o.id] = o.label; TREE[f.key].byLabel[o.label] = String(o.id); }); });
+const ME = {{ (user or "")|tojson }};
+let items = [], cur = null, filter = "todo", data = null;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const api = (p, o) => fetch(BASE + "/training/api/" + p, o).then(r => r.json());
+const post = (p, body) => api(p, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+
+function bucket(it) { return it.status === "done" ? "done" : (it.status === "draft" ? "draft" : (it.status === "skip" ? "skip" : "todo")); }
+async function loadList(keep) {
+  const d = await api("items"); items = d.items;
+  const c = {todo: 0, draft: 0, done: 0, all: items.length};
+  items.forEach(i => { const b = bucket(i); if (c[b] !== undefined) c[b]++; });
+  for (const k in c) $("n-" + k).textContent = c[k];
+  const mg = $("f-mgr"), keepM = mg.value, names = [...new Set(items.map(i => i.manager).filter(Boolean))].sort();
+  mg.innerHTML = '<option value="">Все менеджеры</option>' + names.map(n => `<option>${esc(n)}</option>`).join(""); mg.value = names.includes(keepM) ? keepM : "";
+  $("p-hours").textContent = d.done_hours; $("p-goal").textContent = d.goal_hours; $("p-fields").textContent = d.fields_done;
+  renderList();
+}
+function renderList() {
+  const F = {q: $("q").value.trim().toLowerCase(), kind: $("f-kind").value, mgr: $("f-mgr").value, v: $("f-v").value,
+             crm: $("f-crm").value, since: $("f-since").value, until: $("f-until").value, sort: $("f-sort").value};
+  let rows = items.filter(i => {
+    if (filter !== "all" && bucket(i) !== filter) return false;
+    if (F.kind && i.kind !== F.kind) return false;
+    if (F.mgr && i.manager !== F.mgr) return false;
+    if (F.v === "none" && (i.verdict === "ok" || i.verdict === "wrong")) return false;
+    if (F.v === "ok" && i.verdict !== "ok") return false;
+    if (F.v === "wrong" && i.verdict !== "wrong") return false;
+    if (F.crm === "yes" && !i.fields_done) return false;
+    if (F.crm === "no" && i.fields_done) return false;
+    if (F.since && i.started.slice(0, 10) < F.since) return false;
+    if (F.until && i.started.slice(0, 10) > F.until) return false;
+    if (F.q && !(`${i.order_id} ${i.manager} ${i.uid} ${i.source}`.toLowerCase().includes(F.q))) return false;
+    return true;
+  });
+  rows = rows.slice().sort((a, b) => F.sort === "old" ? a.started.localeCompare(b.started) : b.started.localeCompare(a.started));
+  $("f-count").textContent = `показано ${rows.length} из ${items.length}`;
+  $("list").innerHTML = rows.length ? rows.map(i => `
+    <div class="li ${cur === i.uid ? "on" : ""}" data-u="${i.uid}">
+      <div class="t"><span>${esc(i.started)}</span><span class="st ${bucket(i)}">${esc(i.status_ru)}</span></div>
+      <div class="s">${esc(i.source)} · ${esc(i.manager)}</div>
+      <div class="m"><span>${Math.floor(i.duration / 60)}:${String(i.duration % 60).padStart(2, "0")}</span>
+        <span class="st ${i.kind === "Создано ИИ" ? "ai" : "ad"}">${i.kind === "Создано ИИ" ? "заявка создана ИИ" : "реклама"}</span>${i.verdict === "wrong" ? '<span class="st bad">создана по ошибке</span>' : (i.verdict === "ok" ? '<span class="st okv">верная</span>' : "")}${i.fields_saved_at ? '<span class="st crm">поля в CRM</span>' : ""}${i.order_id ? "<span>заявка " + esc(i.order_id) + "</span>" : ""}</div>
+    </div>`).join("") : '<div class="empty2">Здесь пусто</div>';
+  document.querySelectorAll(".li").forEach(el => el.onclick = () => openItem(el.dataset.u));
+}
+document.querySelectorAll("#views .view").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#views .view").forEach(x => x.classList.remove("on")); b.classList.add("on");
+  filter = b.dataset.f; renderList();
+});
+
+async function openItem(uid) {
+  cur = uid; renderList();
+  $("detail").innerHTML = '<div class="empty2">Загружаю…</div>';
+  data = await api("item/" + uid); data.orig = data.values ? {...data.values} : null; render();
+}
+function fieldHTML(f) {
+  const v = (data.values || {})[f.key] || "";
+  let inp;
+  if (f.kind === "tree") inp = `<div class="tree" data-tree="${f.key}"><div class="chips2"></div>
+      <input type="text" class="tadd" list="dl-${f.key}" placeholder="Добавить: начните печатать название…" autocomplete="off">
+      <datalist id="dl-${f.key}">${f.options.map(o => `<option value="${esc(o.label)}"></option>`).join("")}</datalist>
+      <input type="hidden" data-k="${f.key}" value="${esc(v)}"></div>`;
+  else if (f.kind === "select" || f.kind === "relation")
+    inp = `<select data-k="${f.key}"><option value=""></option>${f.options.map(o => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+  else if (f.kind === "date") inp = `<input type="date" data-k="${f.key}" value="${esc(v)}">`;
+  else if (f.kind === "number") inp = `<input type="text" inputmode="decimal" data-k="${f.key}" value="${esc(v)}">`;
+  else if (f.wide) inp = `<textarea data-k="${f.key}" rows="2">${esc(v)}</textarea>`;
+  else inp = `<input type="text" data-k="${f.key}" value="${esc(v)}">`;
+  return `<div class="fr ${f.wide ? "wide" : ""}" data-r="${f.key}"><label>${esc(f.label)}${f.hint ? "<small>" + esc(f.hint) + "</small>" : ""}</label>${inp}<div class="was"></div></div>`;
+}
+function audioHTML(i) {
+  if (i.audio) return `<audio controls preload="metadata" src="${esc(i.audio)}"></audio>`;
+  const m = {loading: ["Загружаю запись с АТС…", "Обычно это занимает несколько секунд."],
+             no_record: ["Записи нет: клиент не дозвонился или не дождался ответа.", "Разговора не было, слушать нечего: поля по заявке можно заполнить по её данным. Звонок можно пометить «Не брать»."],
+             no_call: ["Звонок по этой заявке в АТС пока не найден.", "Возможно, разговор ещё идёт. Страница проверит ещё раз."]}[i.audio_state] || ["Записи пока нет.", ""];
+  return `<div class="orderbox" style="margin:12px 0"><div><b>${m[0]}</b><div class="sub">${m[1]}</div></div><button class="btn-s" id="reload" type="button">Обновить</button></div>`;
+}
+let pollTimer = null, pollCount = 0;
+function startPoll() {
+  clearTimeout(pollTimer); pollCount = 0;
+  const tick = async () => {
+    if (!data || data.audio || data.audio_state === "no_record" || ++pollCount > 40) return;
+    const uid = cur, r = await api("item/" + uid);
+    if (cur !== uid || !r) return;
+    data.audio = r.audio; data.audio_state = r.audio_state; if (r.duration) data.duration = r.duration;
+    if ($("audiobox")) { $("audiobox").innerHTML = audioHTML(data); if ($("reload")) $("reload").onclick = () => openItem(cur); }
+    if (data.audio) { autoDraft(); loadList(); return; }
+    pollTimer = setTimeout(tick, 3000);
+  };
+  pollTimer = setTimeout(tick, 2500);
+}
+async function autoDraft() {
+  if (!data || !data.audio || data.has_draft || data.drafting) return;
+  data.drafting = true; const uid = cur, box = $("txstate");
+  if (box) box.textContent = "Расшифровываю на офисной видеокарте… обычно до 30 секунд.";
+  const r = await post("draft", {call_uid: uid});
+  data.drafting = false; if (cur !== uid) return;
+  const tx = $("tx");
+  if (r.text) {
+    data.has_draft = true; data.text_from_crm = false;
+    if (tx && (tx.value === (data.text || "") || !tx.value.trim())) { tx.value = r.text; data.text = r.text; }
+    if (box) box.textContent = "Черновик готов: слушайте и правьте.";
+  } else if (box) box.textContent = r.error || "Не удалось расшифровать.";
+}
+function render() {
+  const d = data, i = d;
+  const head = `<h2>${esc(i.source)} · ${esc(i.manager)}</h2>
+    <div class="sub">${esc(i.started)}${i.duration ? " · " + Math.floor(i.duration / 60) + ":" + String(i.duration % 60).padStart(2, "0") : ""}</div>
+    <div id="audiobox">${audioHTML(i)}</div>`;
+  $("detail").innerHTML = head + `<div class="cols"><div class="colbox" id="coltext"></div>
+    <div class="colbox"><h3>Поля заявки</h3><div id="tabbody"></div></div></div>`;
+  renderText(); renderFields();
+  if ($("reload")) $("reload").onclick = () => openItem(cur);
+  if (!d.audio) startPoll(); else autoDraft();
+}
+function renderFields() {
+  const d = data;
+  let ob;
+  if (d.order) {
+    ob = `<div class="orderbox"><span>Заявка <b>№${esc(d.order.number)}</b> · ${esc(d.order.name)}</span>
+      <a class="link-btn sec" href="${esc(d.order.link)}" target="_blank" rel="noopener">Открыть в CRM</a>
+      <button class="btn-s" id="chg-order">Другая заявка</button></div>`;
+  } else {
+    ob = `<div class="orderbox"><button class="link-btn" id="find">Найти заявку по звонку</button>
+      <span>или</span><input id="ordnum" placeholder="№ заявки (110291) или ссылка">
+      <button class="btn-s" id="setord">Выбрать</button><span class="warn" id="ordmsg"></span></div>`;
+  }
+  let body = ob;
+  if (d.order && d.kind === "Создано ИИ") body += verdictHTML();
+  if (d.order) {
+    body += `<div class="grid">${FIELDS.map(fieldHTML).join("")}</div>
+      <div class="bar2"><button class="btn-go" id="save">Записать в CRM</button>
+        <span class="sub">Записывается только то, что вы изменили; пустые поля CRM не затираются.</span></div>
+      <div id="res"></div>`;
+  } else if (d.error) body += `<div class="res err">${esc(d.error)}</div>`;
+  $("tabbody").innerHTML = body;
+  if (!d.order) {
+    $("find").onclick = async () => { $("ordmsg").textContent = "Ищу заявку…"; await orderResult(await post("find-order", {call_uid: cur})); };
+    $("setord").onclick = async () => { $("ordmsg").textContent = "Проверяю…"; await orderResult(await post("set-order", {call_uid: cur, text: $("ordnum").value})); };
+  } else {
+    if (d.kind === "Создано ИИ") verdictInit();
+    $("chg-order").onclick = () => { data.order = null; data.values = null; renderFields(); };
+    document.querySelectorAll("[data-k]").forEach(el => { el.oninput = el.onchange = markChanged; });
+    $("save").onclick = saveFields;
+    treeInit();
+    markChanged();
+  }
+}
+function verdictHTML() {
+  const v = data.verdict || "";
+  const st = v === "wrong" ? `<span class="vst wrong">Отмечено: создана по ошибке${data.verdict_note ? " — " + esc(data.verdict_note) : ""}</span>`
+           : (v === "ok" ? '<span class="vst ok">Отмечено: заявка верная</span>' : '<span class="sub">Пока не отмечено</span>');
+  if (!data.verdict_possible) return '<div class="vbox"><b>Заявку создал сервис.</b> <span class="sub">Для неё нет записи просева, отметить нельзя.</span></div>';
+  return `<div class="vbox"><div class="row"><b>Заявку создал сервис. Она верная?</b>
+      <button class="btn-ok" id="v-ok" type="button">Верная</button><button class="btn-bad" id="v-bad" type="button">Создана по ошибке</button>${v ? '<button class="btn-s" id="v-clear" type="button">Снять отметку</button>' : ""}</div>
+    <div class="row" style="margin-top:8px">${st}</div>
+    <div id="v-form" style="display:none;margin-top:10px"><div class="row">
+      <select id="v-reason"><option value="">Почему ошибка? Выберите…</option>${(data.error_reasons || []).map(r => `<option value="${esc(r.key)}">${esc(r.label)}</option>`).join("")}</select>
+      <input id="v-note" placeholder="Комментарий (по желанию)"><button class="btn-bad" id="v-send" type="button">Отметить ошибку</button></div>
+      <div class="sub" style="margin-top:6px">Страница подставит этап «Сделка провалена» и причину поражения: проверьте и нажмите «Записать в CRM».</div></div>
+    <div id="v-msg" class="sub" style="margin-top:6px"></div></div>`;
+}
+function verdictInit() {
+  const send = async (verdict, reason, note) => {
+    const r = await post("verdict", {call_uid: cur, verdict, reason: reason || "", note: note || ""});
+    if (r.error) { $("v-msg").textContent = r.error; return false; }
+    data.verdict = r.verdict; data.verdict_note = r.note; loadList(); return true;
+  };
+  const ok = $("v-ok"), bad = $("v-bad"), clr = $("v-clear");
+  if (ok) ok.onclick = async () => { if (await send("ok")) renderFields(); };
+  if (clr) clr.onclick = async () => { if (await send("")) renderFields(); };
+  if (bad) bad.onclick = () => { $("v-form").style.display = "block"; };
+  const sendBtn = $("v-send");
+  if (sendBtn) sendBtn.onclick = async () => {
+    const key = $("v-reason").value; if (!key) { $("v-msg").textContent = "Выберите причину ошибки."; return; }
+    const reason = (data.error_reasons || []).find(r => r.key === key) || {};
+    if (!await send("wrong", key, $("v-note").value)) return;
+    renderFields();
+    const setSel = (k, val) => { const el = document.querySelector(`[data-k="${k}"]`); if (el && val && [...el.options].some(o => o.value === val)) { el.value = val; } };
+    setSel("stage", reason.stage); setSel("loss_reason", reason.loss); markChanged();
+    $("v-msg").textContent = "Отметка сохранена. Этап и причина поражения подставлены в форму: проверьте и нажмите «Записать в CRM».";
+  };
+}
+async function orderResult(r) {
+  if (r.error) { $("ordmsg").textContent = r.error; return; }
+  Object.assign(data, {order: r.order, values: r.values, error: null}); data.orig = {...r.values}; renderFields(); loadList();
+}
+function collect() { const v = {}; document.querySelectorAll("[data-k]").forEach(el => v[el.dataset.k] = el.value); return v; }
+function treeNames(key, val) {
+  return (val || "").split(",").filter(x => x && !ZERO.has(x)).map(x => TREE[key].byId[x] || x).join("; ");
+}
+function treeInit() {
+  document.querySelectorAll("[data-tree]").forEach(root => {
+    const key = root.dataset.tree, hid = root.querySelector("[data-k]"), chips = root.querySelector(".chips2"), add = root.querySelector(".tadd");
+    const ids = () => hid.value.split(",").filter(Boolean);
+    const draw = () => {
+      chips.innerHTML = ids().filter(x => !ZERO.has(x)).map(x => `<span class="chip2">${esc(TREE[key].byId[x] || x)}<button type="button" data-x="${x}" title="Убрать">×</button></span>`).join("");
+      chips.querySelectorAll("button").forEach(b => b.onclick = () => { hid.value = ids().filter(i => i !== b.dataset.x).join(","); draw(); markChanged(); });
+    };
+    add.onchange = () => {
+      const id = TREE[key].byLabel[add.value.trim()];
+      if (id && !ids().includes(id)) { hid.value = ids().concat(id).join(","); draw(); markChanged(); }
+      add.value = "";
+    };
+    draw();
+  });
+}
+function markChanged() {
+  const orig = data.orig || data.values || {};
+  document.querySelectorAll(".fr").forEach(r => {
+    const k = r.dataset.r, el = r.querySelector("[data-k]"), now = el.value.trim(), was = (orig[k] || "").trim();
+    const tree = !!TREE[k], norm = x => tree ? x.split(",").filter(Boolean).sort().join(",") : x;
+    const diff = !!now && norm(now) !== norm(was);
+    r.classList.toggle("chg", diff);
+    r.querySelector(".was").textContent = diff && was ? "в CRM сейчас: " + (tree ? treeNames(k, was) || "—" : was) : "";
+  });
+}
+async function saveFields() {
+  const vals = collect(), prevStage = ((data.orig || {}).stage || "").trim();
+  if (vals.stage && vals.stage.trim() !== prevStage &&
+      !confirm("Вы меняете этап заявки: " + (prevStage || "—") + " → " + vals.stage + ".\nСмена этапа запускает автоматизации CRM (договоры, сделки, уведомления). Продолжить?")) return;
+  const btn = $("save"); btn.disabled = true; btn.textContent = "Записываю…";
+  const r = await post("save-fields", {call_uid: cur, order_id: data.order.id, values: vals, author: ME});
+  btn.disabled = false; btn.textContent = "Записать в CRM";
+  const res = $("res");
+  if (r.error) { res.innerHTML = `<div class="res err">${esc(r.error)}</div>`; return; }
+  const w = r.written || [], f = r.failed || [];
+  let h = "";
+  if (!w.length && !f.length) h = '<div class="res ok">Изменений нет: всё уже совпадает с CRM.</div>';
+  else {
+    h = `<div class="res ${f.length ? (w.length ? "mix" : "err") : "ok"}">`;
+    if (w.length) h += `<b>Записано в CRM (${w.length}):</b><ul>${w.map(x => `<li>${esc(x.label)}: ${x.old ? esc(x.old) + " → " : ""}<b>${esc(x.new)}</b></li>`).join("")}</ul>`;
+    if (f.length) h += `<b>Не записалось (${f.length}):</b><ul>${f.map(x => `<li>${esc(x.label)}: ${esc(x.reason)}</li>`).join("")}</ul>`;
+    if (!r.crm_write) h += "<br>Запись в CRM сейчас выключена администратором.";
+    h += "</div>";
+  }
+  res.innerHTML = h;
+  data.values = r.values; data.orig = {...r.values}; markChanged(); loadList();
+}
+function renderText() {
+  const d = data, tg = new Set(d.tags || []);
+  $("coltext").innerHTML = `<h3>Текст звонка</h3><div class="rules"><b>Как исправлять.</b> Слушайте запись и правьте текст, оставляя формат строк <span class="mono">[мм:сс] роль: текст</span>.
+    <ul><li>Пишите то, что <b>сказано</b>, а не «как правильно».</li><li>Не разобрали — <span class="mono">[неразборчиво]</span>, не угадывайте.</li>
+    <li>Числа пишите цифрами («25000», «12 тонн»); голос автоответчика — роль <span class="mono">система</span>.</li></ul></div>
+    ${d.text_from_crm ? '<div class="sub" style="margin-bottom:6px">Показан текст из самой заявки: слушайте запись, когда она появится, и правьте его.</div>' : ""}
+    <div class="sub" id="txstate" style="margin-bottom:6px"></div>
+    <textarea class="tx" id="tx">${esc(d.text)}</textarea>
+    <div class="tags">${[["акцент","акцент"],["шум","шум на линии"],["роли_перепутаны","роли перепутаны"],["личный_разговор","личный разговор"]].map(([k, l]) =>
+      `<label><input type="checkbox" value="${k}" ${tg.has(k) ? "checked" : ""}> ${l}</label>`).join("")}</div>
+    <div class="bar2"><button class="btn-go" data-s="done">Готово</button><button class="btn-s" data-s="draft">Сохранить, не закончил</button>
+      <button class="btn-s" data-s="skip">Не брать</button><span class="sub" id="txmsg"></span></div>`;
+  document.querySelectorAll("[data-s]").forEach(b => b.onclick = async () => {
+    const tags = [...document.querySelectorAll(".tags input:checked")].map(x => x.value);
+    const r = await post("save-text", {call_uid: cur, corrected: $("tx").value, status: b.dataset.s, tags});
+    $("txmsg").textContent = "Сохранено: " + r.status_ru; data.text = $("tx").value; data.tags = tags; loadList();
+  });
+}
+["q", "f-kind", "f-mgr", "f-v", "f-crm", "f-since", "f-until", "f-sort"].forEach(id => $(id).addEventListener(id === "q" ? "input" : "change", renderList));
+$("f-reset").onclick = () => { ["q", "f-kind", "f-mgr", "f-v", "f-crm", "f-since", "f-until"].forEach(id => $(id).value = ""); $("f-sort").value = "new"; renderList(); };
+loadList();
+</script>
+</body>
+</html>

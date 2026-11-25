@@ -1,0 +1,16 @@
+[Unit]
+Description=Дашборд: загрузчик записей звонков по запросу страницы обучения
+After=network-online.target
+
+[Service]
+# Под agent: ходит на офисный сервер по ssh (ключ доступен только ему); запросы берёт из data/fetch_queue.
+User=agent
+Group=claude
+UMask=0002
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/.venv/bin/python /home/claude/dashboard/scripts/record_fetcher.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

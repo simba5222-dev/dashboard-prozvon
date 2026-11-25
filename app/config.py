@@ -149,6 +149,47 @@ class Settings(BaseSettings):
         "(неделя сверки с тем, что проставляет помощник); create — писать в "
         "Synergy.",
     )
+    office_asr_url: str = Field(
+        default="http://192.168.0.235:8088/transcribe",
+        description="Офисный сервер распознавания (видеокарта, ~20x реального времени), доступен из Амстердама по "
+        "WireGuard-туннелю pfsense. Страница обучения берёт отсюда черновик расшифровки с метками времени.",
+    )
+    office_asr_token: str = Field(default="", description="Токен офисного распознавания (заголовок X-Analysis-Token).")
+    training_since: str = Field(
+        default="2026-11-24",
+        description="Страница обучения показывает только звонки с этой даты (ГГГГ-ММ-ДД, по Москве) "
+        "и позже: решение владельца 24.11.2026 «берём только новые заявки с сегодняшнего дня».",
+    )
+    training_poll_sec: int = Field(
+        default=60,
+        description="Как часто (секунды) дашборд ищет в CRM новые заявки по звонкам для страницы обучения. 0 — не искать "
+        "(тогда заявки приходят только вебхуком).",
+    )
+    training_hook_token: str = Field(
+        default="",
+        description="Секрет в адресе вебхука Synergy «заявка создана» (POST /training/hook/order?token=…). Пусто — вебхук отключён.",
+    )
+    training_crm_write: bool = Field(
+        default=True,
+        description="Страница обучения (24.11.2026): записывать поля, которые сотрудник "
+        "заполнил после прослушки звонка, сразу в заявку в Synergy. False — только "
+        "показывать, что было бы записано (аварийный выключатель).",
+    )
+    invoice_hook_token: str = Field(
+        default="",
+        description="Секрет в адресе вебхука кнопки «Запросить Счет» (25.11.2026). Пусто — вебхук отключён.",
+    )
+    invoice_max_send: bool = Field(
+        default=False,
+        description="Отправлять запрос счёта в группу MAX. False — только записать в базу (сухой режим).",
+    )
+    invoice_fix_client: bool = Field(
+        default=False,
+        description="Запрос счёта: менять в сделке контакт на компанию контакта (по ИНН). False — только писать в журнал, что сделали бы.",
+    )
+    invoice_chat_id: str = Field(default="", description="Номер группы MAX «Счета менеджеров».")
+    max_token: str = Field(default="", description="Токен бота MAX (тот же, что у /home/claude/max).")
+    max_api: str = Field(default="https://platform-api2.max.ru", description="База API MAX.")
     link_max_age_days: int = Field(
         default=14,
         description="Заявка старше этого к моменту звонка под него не подбирается.",

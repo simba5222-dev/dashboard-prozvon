@@ -1,0 +1,10 @@
+[Unit]
+Description=Раз в 5 минут: записи новых звонков для страницы обучения
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

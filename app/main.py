@@ -83,6 +83,22 @@ async def lifespan(app: FastAPI):
         logger.warning("ВАТС не настроена: звонки собирать неоткуда")
     if not settings.synergy_configured:
         logger.warning("Synergy не настроена: карточки проверять нечем")
+    if settings.synergy_configured and settings.training_poll_sec > 0:
+        import threading
+
+        from app import training_ingest
+        from app.training_ui import _client as _training_client
+
+        threading.Thread(target=training_ingest.loop, args=(settings, _training_client, connect),
+                         name="training-poll", daemon=True).start()
+    if settings.synergy_configured and settings.invoice_max_send and settings.max_token and settings.invoice_chat_id:
+        import threading
+
+        from app import invoice_max
+        from app.training_ui import _client as _invoice_client
+
+        threading.Thread(target=invoice_max.loop, args=(settings, _invoice_client, connect),
+                         name="invoice-max", daemon=True).start()
     logger.info("дашборд запущен")
     yield
     conn.close()
@@ -92,6 +108,8 @@ app = FastAPI(title="Дашборд прозвона", version=__version__, life
 
 from app.payments_ui import router as payments_router  # noqa: E402  страница «Финансы → Платежи» (разнос платежей по сделкам)
 app.include_router(payments_router)
+from app.training_ui import router as training_router  # noqa: E402  страница обучения: звонок, текст и поля заявки
+app.include_router(training_router)
 
 
 def as_int(value: Any, default: int = 0) -> int:
@@ -330,6 +348,24 @@ async def synergy_deal_company_hook(background: BackgroundTasks, request: Reques
     from app import deal_company_sync
 
     background.add_task(deal_company_sync.handle_webhook_sync, payload)
+    return {"accepted": True}
+
+
+@app.post("/api/synergy-invoice-request-hook")
+async def synergy_invoice_request_hook(background: BackgroundTasks, request: Request) -> Any:
+    """Вебхук кнопки «Запросить Счет» (25.11.2026): тело — только чтобы достать номер сделки,
+    остальное перечитываем из CRM (app/invoice_request.py). Секрет — случайный путь в nginx."""
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    logger.info("вебхук «Запросить Счет»: %s", json.dumps(payload)[:500])
+
+    from app import invoice_request
+
+    background.add_task(invoice_request.handle_webhook_sync, payload)
     return {"accepted": True}
 
 
@@ -1173,69 +1209,6 @@ async def order_comment_post(request: Request, order_id: str, author: str = Form
     ctx = _base_context(request)
     адрес = back or f"{ctx['base']}/order/{order_id}"
     return RedirectResponse(адрес, status_code=303)
-
-
-def training_draft_text(draft_json: str) -> str:
-    """Черновик звонка строками «[мм:сс] роль: текст» — метки времени нужны, чтобы
-    исправленный текст потом можно было привязать к кускам звука."""
-    lines = []
-    try:
-        segments = json.loads(draft_json or "[]")
-    except ValueError:
-        segments = []
-    for seg in segments:
-        moment = int(seg.get("start") or 0)
-        lines.append(f"[{moment // 60:02d}:{moment % 60:02d}] {seg.get('role', '')}: {seg.get('text', '')}")
-    return "\n".join(lines)
-
-
-@app.get("/training", response_class=HTMLResponse)
-async def training_page(request: Request, batch: int | None = None) -> Any:
-    """Эталонный набор для дообучения распознавания: послушать звонок и поправить текст.
-
-    Цель владельца (15.11.2026) — 50 часов исправленных звонков, начинать по 30
-    минут в день. Черновик посчитан на офисной карте с метками времени; исправляют
-    прямо в поле, формат строк «[мм:сс] роль: текст» не ломая.
-    """
-    conn = request.app.state.db
-    all_rows = training_rows(conn)
-    batches = sorted({r["batch"] for r in all_rows}, reverse=True)
-    current = batch if batch in batches else (batches[0] if batches else None)
-    items = []
-    for row in all_rows:
-        if row["batch"] != current:
-            continue
-        item = dict(row)
-        item["text"] = row["corrected_text"] or training_draft_text(row["draft_json"])
-        item["tag_list"] = [t for t in (row["tags"] or "").split(",") if t]
-        item["rows"] = min(max(item["text"].count("\n") + 3, 6), 30)
-        items.append(item)
-    done_all = sum(r["duration_sec"] for r in all_rows if r["status"] == "done")
-    ctx = _base_context(request)
-    ctx.update({
-        "items": items, "batch": current, "batches": batches,
-        "batch_total_min": round(sum(i["duration_sec"] for i in items) / 60, 1),
-        "batch_done_min": round(sum(i["duration_sec"] for i in items if i["status"] == "done") / 60, 1),
-        "done_hours": round(done_all / 3600, 2), "goal_hours": 50,
-    })
-    return TEMPLATES.TemplateResponse("training.html", ctx)
-
-
-@app.post("/training/save")
-async def training_save(request: Request, call_uid: str = Form(...), corrected: str = Form(""),
-                        status: str = Form("draft"), tags: list[str] = Form(default=[]),
-                        batch: int = Form(0)) -> Any:
-    """Сохранить исправление. done — готово, draft — не закончено, skip — не брать."""
-    conn = request.app.state.db
-    if status not in ("done", "draft", "skip"):
-        status = "draft"
-    allowed = {"акцент", "шум", "роли_перепутаны", "личный_разговор"}
-    clean_tags = ",".join(t for t in tags if t in allowed)
-    save_training_correction(conn, call_uid, corrected.strip(), clean_tags, status,
-                             datetime.now(timezone.utc).isoformat())
-    conn.commit()
-    ctx = _base_context(request)
-    return RedirectResponse(f"{ctx['base']}/training?batch={batch}#c{call_uid}", status_code=303)
 
 
 @app.get("/call/{uid}", response_class=HTMLResponse)

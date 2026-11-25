@@ -74,7 +74,7 @@ exec $PY /tmp/train_draft.py
 
 
 def pick(conn: sqlite3.Connection, records: Path, taken: set[str], minutes: int,
-         seed: int) -> list[dict]:
+         seed: int, only: str = "") -> list[dict]:
     groups = {
         "входящий на прямой номер": """
             SELECT k.uid FROM calls k JOIN screens s ON s.call_uid = k.uid
@@ -82,14 +82,38 @@ def pick(conn: sqlite3.Connection, records: Path, taken: set[str], minutes: int,
         "разговор с исполнителем": """
             SELECT k.uid FROM calls k JOIN search_checks c ON c.call_uid = k.uid
              WHERE c.offered NOT IN ('', '[]') AND k.duration_sec BETWEEN 40 AND 150""",
+        # 24.11.2026: звонки с рекламы — их слушает сотрудник и заносит поля в заявку (страница /training)
+        "звонок с рекламы": """
+            SELECT k.uid FROM calls k
+             WHERE k.direction = 'in' AND k.duration_sec BETWEEN 40 AND 300
+               AND k.local_date >= date('now', '-14 day')
+               AND substr(replace(replace(replace(k.diversion,'+',''),' ',''),'-',''), -10)
+                   IN (SELECT phone10 FROM lines WHERE kind = 'рекламная')""",
         "прозвон": """
             SELECT k.uid FROM calls k JOIN transcripts t ON t.call_uid = k.uid
              WHERE k.in_group = 1 AND k.duration_sec BETWEEN 60 AND 150
                AND COALESCE(t.analysis_json, '') NOT LIKE '%"unusable": true%'""",
     }
+    cands_file = records.parent / "training" / "candidates.json"
+    if cands_file.exists():
+        # решение владельца 24.11.2026: только реклама с заявкой и заявки, которые завёл сервис.
+        # Кандидатов готовит scripts/training_link.py --candidates (под claude, у него токен CRM).
+        cands = json.loads(cands_file.read_text(encoding="utf-8"))
+        groups = {"звонок с рекламы": "", "заявка создана ИИ": ""}
+        fixed = {"звонок с рекламы": [c["uid"] for c in cands.get("ads", [])],
+                 "заявка создана ИИ": [c["uid"] for c in cands.get("ai", [])]}
+    else:
+        fixed = {}
+    if only:
+        groups = {k: v for k, v in groups.items() if only in k}
     rnd = random.Random(seed)
     pools: dict[str, list[str]] = {}
     for name, sql in groups.items():
+        if name in fixed:
+            uids = [u for u in fixed[name] if u not in taken and (records / f"{u}.mp3").exists()]
+            rnd.shuffle(uids)
+            pools[name] = uids
+            continue
         uids = [r[0] for r in conn.execute(sql) if r[0] not in taken
                 and (records / f"{r[0]}.mp3").exists()]
         rnd.shuffle(uids)
@@ -122,6 +146,7 @@ def main() -> int:
     ap.add_argument("--batch", type=int, required=True)
     ap.add_argument("--minutes", type=int, default=30)
     ap.add_argument("--seed", type=int, default=0, help="Другое число — другая выборка.")
+    ap.add_argument("--only", default="", help="Только источник, в названии которого есть это слово (например «реклам»).")
     args = ap.parse_args()
 
     settings = Settings(_env_file=None)
@@ -139,7 +164,7 @@ def main() -> int:
     for old in out_dir.glob("batch*.json"):
         if old != out_file:
             taken |= {i["uid"] for i in json.loads(old.read_text(encoding="utf-8"))["items"]}
-    items = pick(conn, records, taken, args.minutes, args.seed + args.batch)
+    items = pick(conn, records, taken, args.minutes, args.seed + args.batch, args.only)
     conn.close()
     total = sum(i["duration_sec"] for i in items)
     print(f"порция {args.batch}: {len(items)} звонков, {total / 60:.1f} мин звука")

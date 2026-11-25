@@ -186,6 +186,32 @@ CREATE TABLE IF NOT EXISTS training_items (
 );
 CREATE INDEX IF NOT EXISTS idx_training_batch ON training_items (batch, position);
 
+-- Журнал записи полей заявки из страницы обучения (24.11.2026): что сотрудник занёс
+-- после прослушки звонка и что в CRM было до этого. Нужен и как след («кто что
+-- поменял»), и как эталон: по нему сравниваем, что угадал разбор звонка и что
+-- на самом деле сказал клиент.
+CREATE TABLE IF NOT EXISTS training_field_log (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    call_uid    TEXT NOT NULL,
+    order_id    TEXT NOT NULL,
+    author      TEXT NOT NULL DEFAULT '',
+    field       TEXT NOT NULL,
+    old_value   TEXT NOT NULL DEFAULT '',
+    new_value   TEXT NOT NULL DEFAULT '',
+    written     INTEGER NOT NULL DEFAULT 0,
+    error       TEXT NOT NULL DEFAULT '',
+    at          TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_training_log_call ON training_field_log (call_uid, at);
+
+-- Какие заявки уже просмотрены при подборе звонков для страницы обучения (вебхук и опрос раз в минуту):
+-- added — заявка в списке, skip — не подходит, wait — признак «реклама» мог ещё не проставиться.
+CREATE TABLE IF NOT EXISTS training_seen (
+    order_id  TEXT PRIMARY KEY,
+    decision  TEXT NOT NULL,
+    at        TEXT NOT NULL
+);
+
 -- Поиск техники менеджерами продаж. Связь звонка с заявкой — родное поле
 -- звонка в Synergy custom-11360 «Заявки»; через API списка связей нет, поэтому
 -- копия лежит у нас. source: helper — проставил помощник вручную (эталон для
@@ -688,6 +714,15 @@ ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
     # старых разборов — «не считали», а не «не было».
     ("search_checks", "prices_json", "TEXT"),
     ("search_checks", "busy_json", "TEXT"),
+    ("search_checks", "haggle_json", "TEXT"),   # торг по цене исполнителя (23.11.2026)
+    # Страница обучения (24.11.2026): заявка, к которой относится звонок, и поля,
+    # которые сотрудник занёс после прослушки (JSON «ключ → значение»).
+    ("training_items", "order_id", "TEXT"),
+    ("training_items", "fields_json", "TEXT"),
+    ("training_items", "fields_saved_at", "TEXT"),
+    ("training_items", "fields_author", "TEXT"),
+    ("training_items", "order_kind", "TEXT"),   # признак заявки: Реклама / Создано ИИ — в список обучения попадают только такие
+    ("training_items", "audio_uid", "TEXT"),    # uid записи в ВАТС, если она не совпадает с uid звонка (запись по запросу)
     ("search_checks", "order_id", "TEXT"),
     ("search_checks", "order_equipment", "TEXT"),
 )
@@ -892,17 +927,18 @@ def save_search_check(conn: sqlite3.Connection, **row: Any) -> None:
     """
     row.setdefault("prices_json", None)
     row.setdefault("busy_json", None)
+    row.setdefault("haggle_json", None)
     conn.execute(
         """
         INSERT INTO search_checks (call_uid, local_date, vats_login, phone10,
                                    contact_name, asked_type, offered, known,
                                    missing, verdict, checked_at, is_demo,
                                    more_unnamed, presented, clarified,
-                                   prices_json, busy_json)
+                                   prices_json, busy_json, haggle_json)
         VALUES (:call_uid, :local_date, :vats_login, :phone10, :contact_name,
                 :asked_type, :offered, :known, :missing, :verdict, :checked_at,
                 :is_demo, :more_unnamed, :presented, :clarified,
-                :prices_json, :busy_json)
+                :prices_json, :busy_json, :haggle_json)
         ON CONFLICT (call_uid) DO UPDATE SET
             phone10 = excluded.phone10, contact_name = excluded.contact_name,
             asked_type = excluded.asked_type, offered = excluded.offered,
@@ -911,7 +947,8 @@ def save_search_check(conn: sqlite3.Connection, **row: Any) -> None:
             more_unnamed = excluded.more_unnamed,
             presented = excluded.presented, clarified = excluded.clarified,
             prices_json = COALESCE(excluded.prices_json, search_checks.prices_json),
-            busy_json = COALESCE(excluded.busy_json, search_checks.busy_json)
+            busy_json = COALESCE(excluded.busy_json, search_checks.busy_json),
+            haggle_json = COALESCE(excluded.haggle_json, search_checks.haggle_json)
         """,
         row,
     )
@@ -1087,6 +1124,26 @@ def save_training_correction(conn: sqlite3.Connection, call_uid: str, corrected:
     )
 
 
+def save_training_order(conn: sqlite3.Connection, call_uid: str, order_id: str) -> None:
+    conn.execute("UPDATE training_items SET order_id = ? WHERE call_uid = ?", (order_id, call_uid))
+
+
+def save_training_fields(conn: sqlite3.Connection, call_uid: str, order_id: str,
+                         fields_json: str, author: str, at: str) -> None:
+    conn.execute(
+        "UPDATE training_items SET order_id = ?, fields_json = ?, fields_author = ?, "
+        "fields_saved_at = ? WHERE call_uid = ?",
+        (order_id, fields_json, author, at, call_uid))
+
+
+def log_training_field(conn: sqlite3.Connection, **row: Any) -> None:
+    row.setdefault("error", "")
+    conn.execute(
+        "INSERT INTO training_field_log (call_uid, order_id, author, field, old_value, "
+        "new_value, written, error, at) VALUES (:call_uid, :order_id, :author, :field, "
+        ":old_value, :new_value, :written, :error, :at)", row)
+
+
 def training_rows(conn: sqlite3.Connection, batch: int | None = None) -> list[sqlite3.Row]:
     if batch is None:
         return conn.execute(
@@ -1206,16 +1263,17 @@ def approve_screen(conn: sqlite3.Connection, call_uid: str, when: str, back: boo
     )
 
 
-def judge_screen(conn: sqlite3.Connection, call_uid: str, verdict: str, when: str) -> None:
-    """Вердикт человека по заведённой заявке: «верная» или «лишняя».
+def judge_screen(conn: sqlite3.Connection, call_uid: str, verdict: str, when: str, note: str = "") -> None:
+    """Вердикт человека по заведённой заявке: «верная» или «лишняя» (и почему).
 
     Заявку в CRM это не трогает: закрывать её должен человек в самой CRM, где
     видно контекст. Здесь копится счёт — по нему на странице качества видно
     точность на живом потоке, а не только на проверочном наборе.
     """
     conn.execute(
-        "UPDATE screens SET verdict = ?, verdict_at = ? WHERE call_uid = ?",
-        (verdict if verdict in {"ok", "wrong"} else "", when if verdict else None, call_uid),
+        "UPDATE screens SET verdict = ?, verdict_at = ?, verdict_note = ? WHERE call_uid = ?",
+        (verdict if verdict in {"ok", "wrong"} else "", when if verdict else None,
+         note if verdict else None, call_uid),
     )
 
 

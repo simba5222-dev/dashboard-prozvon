@@ -1,0 +1,8 @@
+[Unit]
+Description=Сторож: обновление записей для страницы обучения не отработало
+
+[Service]
+Type=oneshot
+User=claude
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/.venv/bin/python /home/claude/dashboard/scripts/notify_telegram.py "Обновление записей для страницы обучения не отработало (dashboard-training-sync). Смотреть: journalctl -u dashboard-training-sync"
