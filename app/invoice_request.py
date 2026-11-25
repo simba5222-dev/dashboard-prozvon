@@ -1,0 +1,249 @@
+"""Запрос счёта: кнопка «Запросить Счет» в сделке → сообщение помощникам в группе MAX.
+
+Почему так (25.11.2026): письма из CRM ходят нестабильно, а помощнику нужно узнать о запросе сразу.
+Сценарий CRM кроме письма вызывает вебхук `POST /api/synergy-invoice-request-hook/<секрет>`; мы берём из тела
+только номер сделки, остальное перечитываем из CRM (телу чужого вебхука не верим), пишем запрос в свою таблицу
+и отправляем сообщение в группу MAX «Счета менеджеров».
+
+Повтор: нажали дважды за `DEDUP_MIN` минут — второе сообщение не шлём (в базе остаётся то же обращение).
+Создание сообщения не повторяем вслепую: таймаут — это «неизвестно», запись в базе сделана до отправки,
+статус `sent` ставится только после успешного ответа MAX.
+"""
+from __future__ import annotations
+
+import html
+import logging
+import re
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from app.deal_company_sync import extract_deal_id
+
+logger = logging.getLogger("invoice_request")
+DEAL_URL = "https://app.synergycrm.ru/deals/{}"
+DEDUP_MIN = 10
+CA_BUNDLE = Path("/home/claude/max/app/certs/russian_trusted.pem")
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS invoice_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    deal_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    status TEXT NOT NULL,            -- new | sent | failed | dry
+    text TEXT,
+    max_mid TEXT,
+    error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_invoice_requests_deal ON invoice_requests(deal_id, created_at);
+"""
+
+
+def plain(text: str) -> str:
+    """Описание сделки приходит с <br>: переводим в строки."""
+    t = re.sub(r"<br\s*/?>", "\n", text or "", flags=re.I)
+    t = re.sub(r"<[^>]+>", "", t)
+    lines = [html.unescape(x).strip() for x in t.splitlines()]
+    return "\n".join(x for x in lines if x and not re.fullmatch(r"[^:]+:\s*(-|0 ₽)?", x))
+
+
+def clean_name(x: str) -> str:
+    return re.sub(r"(\s*-\s*)+$", "", re.sub(r"[\s\xa0]+", " ", x or "")).strip(" -")
+
+
+def transport_name(tr: dict[str, Any], types: dict[str, Any] | None = None) -> str:
+    """Название техники: сначала «brand» карточки, потом custom-30419 (там бывают одни прочерки), потом тип транспорта."""
+    ta = tr.get("attributes") or {}
+    for raw in (ta.get("brand"), (ta.get("customs") or {}).get("custom-30419")):
+        n = clean_name(str(raw or ""))
+        if n:
+            return n
+    tid = (((tr.get("relationships") or {}).get("transport-type") or {}).get("data") or {}).get("id")
+    return clean_name(str((types or {}).get(tid) or ""))
+
+
+def field(body: str, name: str) -> str:
+    """Значение строки «Название: значение» из описания сделки (его собирает сама CRM)."""
+    m = re.search(rf"^{re.escape(name)}:\s*(.+)$", body, flags=re.M)
+    return m.group(1).strip() if m else ""
+
+
+def person(attrs: dict[str, Any]) -> str:
+    return " ".join(x for x in (attrs.get("first-name"), attrs.get("last-name")) if x) or str(attrs.get("name") or "")
+
+
+def build_text(deal: dict[str, Any], managers: list[str], deal_id: str, company: str = "", company_inn: str = "",
+               transports: list[str] | None = None) -> str:
+    """Формат утверждён владельцем 25.11.2026."""
+    a = deal.get("attributes") or {}
+    body = plain(a.get("description") or "")
+    inn = field(body, "ИНН З") or company_inn
+    client = (company or "Клиент не указан") + (f" ИНН : {inn}" if inn else "")
+    price = field(body, "Ц наша") or str((a.get("customs") or {}).get("custom-83") or "")
+    customs = a.get("customs") or {}
+    qty = customs.get("custom-27801")
+    try:
+        qty = f"{float(qty):g}"
+    except (TypeError, ValueError):
+        qty = str(qty or "")
+    unit = customs.get("custom-27802")
+    unit = unit[0] if isinstance(unit, list) and unit else (unit or "")
+    lines = [f"🧾 Запрос счёта по сделке №{a.get('number') or deal_id}",
+             f"Клиент: {client}",
+             "Транспорт: " + ("; ".join(transports) if transports else "не указан"),
+             f"Начало работ: {field(body, 'Начало работ')}",
+             f"Адрес объекта: {field(body, 'Адрес объекта')}",
+             f"Ц наша: {price}",
+             f"Кол-во ед: {qty}",
+             f"Ед: {unit}",
+             DEAL_URL.format(deal_id),
+             "Менеджер(ы): " + (", ".join(managers) if managers else "не указан")]
+    return "\n".join(lines)
+
+
+def pick_company(companies: list[dict[str, Any]], inn: str) -> dict[str, Any] | None:
+    """Компания контакта, которой заменяем контакт в сделке: с тем же ИНН; если ИНН не совпал ни у одной,
+    но компания у контакта одна — она; иначе не угадываем."""
+    digits = re.sub(r"\D", "", inn or "")
+    for c in companies:
+        if digits and re.sub(r"\D", "", str((c.get("attributes") or {}).get("inn") or "")) == digits:
+            return c
+    return companies[0] if len(companies) == 1 else None
+
+
+def normalize_client(client: Any, deal: dict[str, Any], deal_id: str, inn: str, write: bool) -> str:
+    """Правило владельца 25.11.2026: если «Клиент» сделки — контакт, ИНН указан и у контакта есть компания,
+    ставим в сделку компанию вместо контакта. Возвращает описание действия (для журнала).
+
+    Без ИНН, без компании у контакта или если компания в сделке уже стоит — ничего не трогаем.
+    `write=False` — сухой режим: только сообщаем, что сделали бы."""
+    rels = deal.get("relationships") or {}
+    contact = ((rels.get("contact") or {}).get("data") or {}).get("id")
+    company = ((rels.get("company") or {}).get("data") or {}).get("id")
+    if not contact or company:
+        return "клиент уже компания или не задан — не трогаем"
+    if not re.sub(r"\D", "", inn or ""):
+        return "ИНН З не указан — не трогаем"
+    comps = client.get(f"contacts/{contact}/companies").get("data") or []
+    chosen = pick_company(comps, inn)
+    if chosen is None:
+        return f"у контакта {contact} {'нет компании' if not comps else 'несколько компаний, ИНН не совпал'} — не трогаем"
+    name = (chosen.get("attributes") or {}).get("name")
+    if not write:
+        return f"[сухой режим] заменили бы контакт {contact} на компанию {chosen['id']} «{name}»"
+    client.patch(f"deals/{deal_id}/relationships/company", {"data": {"type": "companies", "id": str(chosen["id"])}})
+    client.patch(f"deals/{deal_id}/relationships/contact", {"data": None})
+    return f"контакт {contact} заменён на компанию {chosen['id']} «{name}»"
+
+
+def connect(db_path: str) -> sqlite3.Connection:
+    conn = sqlite3.connect(db_path, timeout=60)
+    conn.executescript(SCHEMA)
+    return conn
+
+
+def recent_duplicate(conn: sqlite3.Connection, deal_id: str) -> bool:
+    since = (datetime.now(timezone.utc) - timedelta(minutes=DEDUP_MIN)).isoformat()
+    return conn.execute("SELECT 1 FROM invoice_requests WHERE deal_id = ? AND created_at >= ? AND status IN ('sent','dry','new')",
+                        (deal_id, since)).fetchone() is not None
+
+
+def send_max(token: str, api: str, chat_id: str, text: str) -> str:
+    verify: str | bool = str(CA_BUNDLE) if CA_BUNDLE.exists() else True
+    r = httpx.post(f"{api.rstrip('/')}/messages", params={"chat_id": chat_id}, json={"text": text},
+                   headers={"Authorization": token}, timeout=20.0, verify=verify)
+    data = r.json()
+    if r.status_code >= 400:
+        raise RuntimeError(f"MAX HTTP {r.status_code}: {data}")
+    return str(((data.get("message") or {}).get("body") or {}).get("mid") or "")
+
+
+def handle_webhook_sync(payload: dict) -> None:
+    from app.collector import SynergyClient
+    from app.config import get_settings
+
+    deal_id = extract_deal_id(payload)
+    if not deal_id:
+        logger.warning("запрос счёта: в теле нет номера сделки: %.300s", payload)
+        return
+    s = get_settings()
+    conn = connect(s.db_path)
+    if recent_duplicate(conn, deal_id):
+        logger.info("запрос счёта: сделка %s уже запрошена в последние %s мин — повтор не шлём", deal_id, DEDUP_MIN)
+        return
+    client = SynergyClient(base_url=s.synergy_url, token=s.synergy_api_token, timeout_sec=30.0,
+                           min_interval_sec=s.synergy_min_interval_sec, retries=s.synergy_retries)
+    try:
+        deal = client.get(f"deals/{deal_id}", include="responsible,contact,company").get("data") or {}
+    except Exception as e:  # noqa: BLE001 - фоновая задача обязана дожить до лога
+        logger.warning("запрос счёта: сделку %s не прочитать (%s)", deal_id, e)
+        deal = {}
+    managers: list[str] = []
+
+    def add_user(uid: Any) -> None:
+        try:
+            n = person((client.get(f"users/{uid}").get("data") or {}).get("attributes") or {})
+            if n and n not in managers:
+                managers.append(n)
+        except Exception as e:  # noqa: BLE001
+            logger.info("запрос счёта: сотрудник %s не прочитан (%s)", uid, e)
+
+    resp = (((deal.get("relationships") or {}).get("responsible") or {}).get("data") or {}).get("id")
+    if resp:
+        add_user(resp)
+    try:
+        for p in client.get(f"deals/{deal_id}/performers").get("data") or []:
+            if p.get("type") == "users":
+                add_user(p.get("id"))
+            else:
+                n = person(p.get("attributes") or {})
+                if n and n not in managers:
+                    managers.append(n)
+    except Exception as e:  # noqa: BLE001
+        logger.info("запрос счёта: соисполнителей сделки %s не прочитать (%s)", deal_id, e)
+    company = inn = ""
+    try:
+        cs = client.get(f"deals/{deal_id}/companies").get("data") or []
+        if cs:
+            ca = cs[0].get("attributes") or {}
+            company, inn = str(ca.get("name") or "").strip(), str(ca.get("inn") or "").strip()
+    except Exception as e:  # noqa: BLE001
+        logger.info("запрос счёта: компанию сделки %s не прочитать (%s)", deal_id, e)
+    try:
+        body_inn = field(plain((deal.get("attributes") or {}).get("description") or ""), "ИНН З")
+        logger.info("запрос счёта: сделка %s: %s", deal_id,
+                    normalize_client(client, deal, deal_id, body_inn or inn, bool(s.invoice_fix_client)))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("запрос счёта: сделка %s: замена контакта на компанию не удалась (%s)", deal_id, e)
+    transports: list[str] = []
+    try:
+        trs = client.get(f"deals/{deal_id}/transports", include="transport-type")
+        types = {i["id"]: (i.get("attributes") or {}).get("name") for i in trs.get("included") or []
+                 if i.get("type") == "transport-types"}
+        for tr in trs.get("data") or []:
+            n = transport_name(tr, types)
+            if n:
+                transports.append(n)
+    except Exception as e:  # noqa: BLE001
+        logger.info("запрос счёта: транспорт сделки %s не прочитать (%s)", deal_id, e)
+    text = build_text(deal, managers, deal_id, company, inn, transports)
+    now = datetime.now(timezone.utc).isoformat()
+    cur = conn.execute("INSERT INTO invoice_requests (deal_id, created_at, status, text) VALUES (?, ?, 'new', ?)",
+                       (deal_id, now, text))
+    conn.commit()
+    row_id = cur.lastrowid
+    if not (s.invoice_max_send and s.max_token and s.invoice_chat_id):
+        conn.execute("UPDATE invoice_requests SET status='dry' WHERE id=?", (row_id,))
+        conn.commit()
+        logger.info("запрос счёта: сделка %s записана без отправки (выключатель или нет настроек MAX)", deal_id)
+        return
+    try:
+        mid = send_max(s.max_token, s.max_api, s.invoice_chat_id, text)
+        conn.execute("UPDATE invoice_requests SET status='sent', max_mid=? WHERE id=?", (mid, row_id))
+        logger.info("запрос счёта: сделка %s отправлена в MAX (%s)", deal_id, mid)
+    except Exception as e:  # noqa: BLE001
+        conn.execute("UPDATE invoice_requests SET status='failed', error=? WHERE id=?", (str(e)[:500], row_id))
+        logger.warning("запрос счёта: сделка %s — отправка в MAX не удалась (%s)", deal_id, e)
+    conn.commit()

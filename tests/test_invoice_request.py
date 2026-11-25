@@ -1,0 +1,41 @@
+from app.invoice_request import build_text, field, plain, clean_name
+
+DEAL = {"attributes": {"number": 66877, "description":
+        "№заявки: Заявка-1<br>Начало работ: 23.11.2026<br>ИНН З: 7729702280<br>Адрес объекта: СПб, Фрунзенский<br>Ц наша: 3375.0<br>Выручка 2022: ",
+        "customs": {"custom-83": "3375.0", "custom-27801": "8.0", "custom-27802": ["Час"]}}}
+
+
+def test_format_matches_owner_template():
+    t = build_text(DEAL, ["Олег Мущенко", "Анна П."], "3643670", "АО \"ГСТ\"", "", ["Экскаватор погрузчик"])
+    assert t.splitlines() == [
+        "🧾 Запрос счёта по сделке №66877", 'Клиент: АО "ГСТ" ИНН : 7729702280', "Транспорт: Экскаватор погрузчик", "Начало работ: 23.11.2026",
+        "Адрес объекта: СПб, Фрунзенский", "Ц наша: 3375.0", "Кол-во ед: 8", "Ед: Час", "https://app.synergycrm.ru/deals/3643670",
+        "Менеджер(ы): Олег Мущенко, Анна П."]
+
+
+def test_missing_parts_do_not_break():
+    t = build_text({"attributes": {"description": ""}}, [], "1")
+    assert "Менеджер(ы): не указан" in t and "Клиент: Клиент не указан" in t
+
+
+def test_helpers():
+    assert field(plain("A: 1<br>Б: 2"), "Б") == "2"
+    assert clean_name("Экскаватор \xa0 -\xa0 -") == "Экскаватор"
+
+
+def test_pick_company_by_inn_or_single():
+    from app.invoice_request import pick_company
+    a = {"id": "1", "attributes": {"inn": "7729702280"}}
+    b = {"id": "2", "attributes": {"inn": "7805059786"}}
+    assert pick_company([b, a], "7729702280")["id"] == "1"
+    assert pick_company([b], "0000000000")["id"] == "2"      # одна компания — берём
+    assert pick_company([a, b], "0000000000") is None         # несколько и ИНН не совпал — не угадываем
+
+
+def test_transport_name_skips_dash_only_fields():
+    from app.invoice_request import transport_name
+    tr = {"attributes": {"brand": "МТЗ с щеткой \xa0 -\xa0 -", "customs": {"custom-30419": "- \xa0 -\xa0"}}}
+    assert transport_name(tr) == "МТЗ с щеткой"
+    only_type = {"attributes": {"brand": "", "customs": {"custom-30419": "-"}},
+                 "relationships": {"transport-type": {"data": {"id": "35"}}}}
+    assert transport_name(only_type, {"35": "МТЗ с щеткой"}) == "МТЗ с щеткой"
