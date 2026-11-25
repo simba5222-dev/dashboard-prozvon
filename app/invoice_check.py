@@ -83,3 +83,49 @@ def verify(parsed: dict[str, Any], crm_invoice: tuple | None, deal: dict[str, An
     if exp and tot and abs(exp - tot) > 1:
         warn.append(f"сумма счёта {tot:,.2f} ₽, а в сделке {exp:,.2f} ₽ (кол-во × цена)".replace(",", " "))
     return not bad, bad, warn
+
+
+# ───────────── УПД (реализация) ─────────────
+
+_MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
+
+
+def _date(day: str, month: str, year: str) -> str:
+    if month.isdigit():
+        return f"{year}-{int(month):02d}-{int(day):02d}"
+    return f"{year}-{_MONTHS.index(month.lower()) + 1:02d}-{int(day):02d}" if month.lower() in _MONTHS else ""
+
+
+def parse_upd_text(text: str) -> dict[str, Any]:
+    """УПД из 1С (печатная форма): «Счет-фактура № N от D», «ИНН/КПП покупателя», «Всего к оплате».
+    Формат проверен только на типовой форме 1С — на живом файле подтвердить (см. tests/test_invoice_check.py)."""
+    t = text or ""
+    m = re.search(r"(?:Сч[её]т-фактура|Универсальный\s+передаточный\s+документ)\s*№\s*([\w\-/]+)\s+от\s+"
+                  r"(\d{1,2})[\s.]+([а-яё]+|\d{2})[\s.]+(\d{4})", t, flags=re.I)
+    buyer_inn = re.search(r"ИНН\s*/\s*КПП\s+покупателя[^\d]{0,40}(\d{10}|\d{12})", t, flags=re.I)
+    buyer = re.search(r"Покупатель:\s*(.+?)\s*\(6\)", t, flags=re.S)
+    total = re.search(r"Всего\s+к\s+оплате\s*(?:\(\d+\))?[^\d]{0,40}([\d\s\xa0]+[,.]\d{2})", t)
+    return {"number": m.group(1) if m else "", "date": _date(m.group(2), m.group(3), m.group(4)) if m else "",
+            "buyer_name": re.sub(r"\s+", " ", buyer.group(1)).strip() if buyer else "",
+            "buyer_inn": buyer_inn.group(1) if buyer_inn else "", "total": _money(total.group(1)) if total else None}
+
+
+def verify_upd(parsed: dict[str, Any], deal: dict[str, Any]) -> tuple[bool, list[str], list[str]]:
+    """УПД против сделки. Жёстко: читается номер/дата, ИНН покупателя совпал с клиентом сделки.
+    Мягко: сумма не равна «часы × цена» сделки."""
+    bad: list[str] = []
+    warn: list[str] = []
+    if not parsed.get("number") or not parsed.get("date"):
+        bad.append("не смог прочитать номер и дату УПД (нужен PDF с текстом из 1С, не скан)")
+    buyer = parsed.get("buyer_inn") or ""
+    if not buyer:
+        bad.append("в УПД не нашёл ИНН покупателя")
+    elif not deal["inns"]:
+        bad.append("в сделке нет ИНН клиента, сверить покупателя нечем")
+    elif buyer not in deal["inns"]:
+        bad.append(f"покупатель в УПД — {parsed.get('buyer_name') or '?'} (ИНН {buyer}), "
+                   f"а клиент сделки — {deal['client'] or '?'} (ИНН {', '.join(sorted(deal['inns']))})")
+    exp, tot = deal.get("expected_total"), parsed.get("total")
+    if exp and tot and abs(exp - tot) > 1:
+        warn.append(f"сумма УПД {tot:,.2f} ₽, а в сделке {exp:,.2f} ₽ (часы × цена)".replace(",", " "))
+    return not bad, bad, warn

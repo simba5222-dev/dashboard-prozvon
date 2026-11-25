@@ -39,3 +39,4 @@ def test_transport_name_skips_dash_only_fields():
     only_type = {"attributes": {"brand": "", "customs": {"custom-30419": "-"}},
                  "relationships": {"transport-type": {"data": {"id": "35"}}}}
     assert transport_name(only_type, {"35": "МТЗ с щеткой"}) == "МТЗ с щеткой"
+

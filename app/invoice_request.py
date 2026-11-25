@@ -24,6 +24,15 @@ import httpx
 from app.deal_company_sync import extract_deal_id
 
 logger = logging.getLogger("invoice_request")
+
+
+def one(cur: Any) -> Any:
+    """Одна строка запроса. Курсор закрываем сразу: незакрытый после fetchone() держит старый снимок базы (WAL),
+    и следующая запись этого соединения падает мгновенно с «database is locked», не дожидаясь таймаута."""
+    row = cur.fetchone()
+    cur.close()
+    return row
+
 DEAL_URL = "https://app.synergycrm.ru/deals/{}"
 DEDUP_MIN = 10
 CA_BUNDLE = Path("/home/claude/max/app/certs/russian_trusted.pem")
@@ -75,7 +84,7 @@ def person(attrs: dict[str, Any]) -> str:
 
 
 def build_text(deal: dict[str, Any], managers: list[str], deal_id: str, company: str = "", company_inn: str = "",
-               transports: list[str] | None = None) -> str:
+               transports: list[str] | None = None, extra_lines: list[str] | None = None) -> str:
     """Формат утверждён владельцем 25.11.2026."""
     a = deal.get("attributes") or {}
     body = plain(a.get("description") or "")
@@ -99,7 +108,8 @@ def build_text(deal: dict[str, Any], managers: list[str], deal_id: str, company:
              f"Кол-во ед: {qty}",
              f"Ед: {unit}",
              DEAL_URL.format(deal_id),
-             "Менеджер(ы): " + (", ".join(managers) if managers else "не указан")]
+             "Менеджер(ы): " + (", ".join(managers) if managers else "не указан"),
+             *(extra_lines or [])]
     return "\n".join(lines)
 
 
@@ -141,13 +151,26 @@ def normalize_client(client: Any, deal: dict[str, Any], deal_id: str, inn: str, 
 def connect(db_path: str) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path, timeout=60)
     conn.executescript(SCHEMA)
+    try:
+        conn.execute("ALTER TABLE invoice_requests ADD COLUMN kind TEXT NOT NULL DEFAULT 'invoice'")  # invoice | upd
+        conn.commit()
+    except sqlite3.OperationalError as e:
+        if "duplicate column" not in str(e):
+            raise
     return conn
 
 
-def recent_duplicate(conn: sqlite3.Connection, deal_id: str) -> bool:
-    since = (datetime.now(timezone.utc) - timedelta(minutes=DEDUP_MIN)).isoformat()
-    return conn.execute("SELECT 1 FROM invoice_requests WHERE deal_id = ? AND created_at >= ? AND status IN ('sent','dry','new')",
-                        (deal_id, since)).fetchone() is not None
+def recent_duplicate(conn: sqlite3.Connection, deal_id: str, kind: str = "invoice", text: str | None = None,
+                     minutes: float = DEDUP_MIN) -> bool:
+    """Такой же запрос уже был недавно. Без `text` — любой запрос по сделке (двойной вебхук за секунды); с `text` —
+    только тот же самый текст: изменили сделку и нажали снова — это новый запрос, его нельзя глотать."""
+    since = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
+    sql = "SELECT 1 FROM invoice_requests WHERE deal_id = ? AND kind = ? AND created_at >= ? AND status IN ('sent','dry','new')"
+    args: list = [deal_id, kind, since]
+    if text is not None:
+        sql += " AND text = ?"
+        args.append(text)
+    return one(conn.execute(sql, args)) is not None
 
 
 def send_max(token: str, api: str, chat_id: str, text: str) -> str:
@@ -170,13 +193,13 @@ def handle_webhook_sync(payload: dict) -> None:
         return
     s = get_settings()
     conn = connect(s.db_path)
-    if recent_duplicate(conn, deal_id):
+    if recent_duplicate(conn, deal_id, minutes=0.5):
         logger.info("запрос счёта: сделка %s уже запрошена в последние %s мин — повтор не шлём", deal_id, DEDUP_MIN)
         return
     client = SynergyClient(base_url=s.synergy_url, token=s.synergy_api_token, timeout_sec=30.0,
                            min_interval_sec=s.synergy_min_interval_sec, retries=s.synergy_retries)
     try:
-        deal = client.get(f"deals/{deal_id}", include="responsible,contact,company").get("data") or {}
+        deal = client.get(f"deals/{deal_id}", include="responsible,contact,company,source").get("data") or {}
     except Exception as e:  # noqa: BLE001 - фоновая задача обязана дожить до лога
         logger.warning("запрос счёта: сделку %s не прочитать (%s)", deal_id, e)
         deal = {}
@@ -228,7 +251,36 @@ def handle_webhook_sync(payload: dict) -> None:
                 transports.append(n)
     except Exception as e:  # noqa: BLE001
         logger.info("запрос счёта: транспорт сделки %s не прочитать (%s)", deal_id, e)
-    text = build_text(deal, managers, deal_id, company, inn, transports)
+    extra: list[str] = []
+    try:
+        from app import freight_deals
+        made, note = freight_deals.ensure_deals(conn, client, deal, deal_id, DEAL_URL.format(deal_id),
+                                                create=bool(s.invoice_freight_create))
+        trips, _price, _kind, _why = freight_deals.freight_plan((deal.get("attributes") or {}).get("customs") or {})
+        if trips:
+            ok, problems = freight_deals.verify_created(conn, client, deal, deal_id) if s.invoice_freight_create else (False, ["создание сделок выключено"])
+            if not ok or note:
+                msg = (f"⚠️ Запрос счёта по сделке №{(deal.get('attributes') or {}).get('number') or deal_id} НЕ отправлен: "
+                       f"сделки на перевозку не подтверждены — " + "; ".join(problems + ([note] if note else [])) +
+                       f". Менеджер: {', '.join(managers) or 'не указан'}. Исправьте и нажмите кнопку ещё раз.")
+                conn.execute("INSERT INTO invoice_requests (deal_id, created_at, status, text, kind, error) VALUES (?, ?, 'blocked', ?, 'invoice', ?)",
+                             (deal_id, datetime.now(timezone.utc).isoformat(), msg, msg))
+                conn.commit()
+                if s.invoice_max_send and s.max_token and s.invoice_chat_id:
+                    send_max(s.max_token, s.max_api, s.invoice_chat_id, msg)
+                logger.warning("запрос счёта: сделка %s заблокирована: %s", deal_id, msg)
+                return
+        extra = freight_deals.delivery_block(deal, made)
+    except Exception as e:  # noqa: BLE001 — не знаем, что с перевозкой: счёт не отправляем, зовём человека
+        logger.warning("запрос счёта: сделки на перевозку по %s: %s", deal_id, e)
+        msg = f"⚠️ Запрос счёта по сделке {deal_id} не отправлен: ошибка при создании сделок на перевозку ({str(e)[:100]})."
+        if s.invoice_max_send and s.max_token and s.invoice_chat_id:
+            send_max(s.max_token, s.max_api, s.invoice_chat_id, msg)
+        return
+    text = build_text(deal, managers, deal_id, company, inn, transports, extra)
+    if recent_duplicate(conn, deal_id, text=text):
+        logger.info("запрос счёта: сделка %s — такой же запрос уже отправлен за последние %s мин, повтор не шлём", deal_id, DEDUP_MIN)
+        return
     now = datetime.now(timezone.utc).isoformat()
     cur = conn.execute("INSERT INTO invoice_requests (deal_id, created_at, status, text) VALUES (?, ?, 'new', ?)",
                        (deal_id, now, text))

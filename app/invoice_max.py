@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import re
+import ssl
 import sqlite3
 import time
 from datetime import datetime, timezone
@@ -23,7 +24,7 @@ from typing import Any
 
 import httpx
 
-from app.invoice_request import CA_BUNDLE
+from app.invoice_request import CA_BUNDLE, one
 
 logger = logging.getLogger("invoice_max")
 GROUP_POLL_SEC = 10
@@ -52,6 +53,7 @@ CREATE TABLE IF NOT EXISTS max_state (key TEXT PRIMARY KEY, value TEXT);
 class Max:
     def __init__(self, token: str, api: str) -> None:
         verify: str | bool = str(CA_BUNDLE) if CA_BUNDLE.exists() else True
+        self.verify = verify
         self.api = api.rstrip("/")
         self.c = httpx.Client(timeout=35.0, verify=verify, headers={"Authorization": token})
 
@@ -65,6 +67,30 @@ class Max:
         if r.status_code >= 400:
             raise RuntimeError(f"MAX {path}: HTTP {r.status_code} {data}")
         return data
+
+    def upload_file(self, filename: str, blob: bytes) -> str:
+        """Загрузить файл в MAX, вернуть токен вложения (файл ещё обрабатывается — отправку повторяем в send_file)."""
+        init = self.call("POST", "/uploads", {"type": "file"})
+        ctx = ssl.create_default_context()           # обычные сертификаты + Минцифры: хост загрузки может быть любым
+        if CA_BUNDLE.exists():
+            ctx.load_verify_locations(str(CA_BUNDLE))
+        r = httpx.post(init["url"], files={"data": (filename, blob)}, timeout=120.0, verify=ctx)
+        data = r.json() if r.content else {}
+        token = data.get("token") or init.get("token")
+        if not token:
+            raise RuntimeError(f"MAX не вернул токен файла: {data}")
+        return str(token)
+
+    def send_file(self, token: str, *, tries: int = 6, **kw: Any) -> dict:
+        for i in range(tries):
+            try:
+                return self.send(attachments=[{"type": "file", "payload": {"token": token}}], **kw)
+            except RuntimeError as e:
+                if "not.ready" in str(e) or "not.processed" in str(e) or "attachment" in str(e).lower():
+                    time.sleep(2 + i)
+                    continue
+                raise
+        raise RuntimeError("MAX так и не принял файл (вложение не готово)")
 
     def send(self, *, chat_id: Any = None, user_id: Any = None, text: str = "", attachments: list | None = None,
              reply_mid: str | None = None) -> dict:
@@ -104,7 +130,7 @@ def manager_for_user(conn: sqlite3.Connection, synergy_id: str, crm_name: str) -
 
 
 def max_id_of(conn: sqlite3.Connection, login: str) -> int | None:
-    r = conn.execute("SELECT max_user_id FROM manager_max WHERE vats_login = ? ORDER BY at DESC LIMIT 1", (login,)).fetchone()
+    r = one(conn.execute("SELECT max_user_id FROM manager_max WHERE vats_login = ? ORDER BY at DESC LIMIT 1", (login,)))
     return int(r[0]) if r else None
 
 
@@ -133,14 +159,14 @@ def scan_group(conn: sqlite3.Connection, mx: Max, chat_id: str, bot_id: int | No
         mid = (m.get("body") or {}).get("mid")
         if not (parent and f and mid):
             continue
-        if conn.execute("SELECT 1 FROM invoice_files WHERE file_mid = ?", (mid,)).fetchone():
+        if one(conn.execute("SELECT 1 FROM invoice_files WHERE file_mid = ?", (mid,))):
             continue
-        req = conn.execute("SELECT id, deal_id FROM invoice_requests WHERE max_mid = ?", (parent,)).fetchone()
+        req = one(conn.execute("SELECT id, deal_id, kind FROM invoice_requests WHERE max_mid = ?", (parent,)))
         if not req:
             continue
-        conn.execute("INSERT INTO invoice_files (file_mid, request_id, deal_id, filename, token, status, at, url) "
-                     "VALUES (?, ?, ?, ?, ?, 'new', ?, ?)",
-                     (mid, req[0], req[1], f[1], f[0], datetime.now(timezone.utc).isoformat(), f[2]))
+        conn.execute("INSERT INTO invoice_files (file_mid, request_id, deal_id, filename, token, status, at, url, kind) "
+                     "VALUES (?, ?, ?, ?, ?, 'new', ?, ?, ?)",
+                     (mid, req[0], req[1], f[1], f[0], datetime.now(timezone.utc).isoformat(), f[2], req[2] or "invoice"))
         conn.commit()
         new.append(mid)
     return new
@@ -180,19 +206,48 @@ def crm_invoices(conn: sqlite3.Connection, client: Any, number: str, date: str) 
     return found
 
 
+def process_upd(conn: sqlite3.Connection, mx: Max, client: Any, chat_id: str, mid: str, deal_id: str, filename: str,
+                text: str, facts: dict[str, Any]) -> None:
+    """УПД помощника: сверить покупателя со сделкой и записать номер и дату реализации в сделку."""
+    from app.invoice_check import parse_upd_text, verify_upd
+    parsed = parse_upd_text(text)
+    ok, bad, warn = verify_upd(parsed, facts)
+    if not ok:
+        conn.execute("UPDATE invoice_files SET status = 'rejected', note = ? WHERE file_mid = ?", ("; ".join(bad), mid))
+        conn.commit()
+        mx.send(chat_id=chat_id, reply_mid=mid,
+                text=f"❌ УПД не записан в сделку и менеджеру не отправлен (сделка №{facts['number']}):\n- " + "\n- ".join(bad)
+                     + "\nПришлите правильный УПД ответом на запрос.")
+        logger.warning("УПД %s по сделке %s отклонён: %s", filename, deal_id, bad)
+        return
+    client.patch(f"deals/{deal_id}", {"data": {"type": "deals", "id": str(deal_id), "attributes": {"customs": {
+        "custom-26749": parsed["number"], "custom-26750": f"{parsed['date']}T00:00:00.000+03:00"}}}})
+    conn.execute("UPDATE invoice_files SET status = 'pending', note = ? WHERE file_mid = ?", ("; ".join(warn), mid))
+    conn.commit()
+    d = parsed["date"]
+    text_out = (f"🔗 Реализация № {parsed['number']} от {d[8:10]}.{d[5:7]}.{d[:4]} записана в сделку №{facts['number']} "
+                f"(покупатель — {parsed['buyer_name']}).")
+    if warn:
+        text_out += "\n⚠️ " + "; ".join(warn) + ". Проверьте."
+    mx.send(chat_id=chat_id, reply_mid=mid, text=text_out)
+
+
 def process_new(conn: sqlite3.Connection, mx: Max, client: Any, chat_id: str) -> None:
     """Новые файлы: скачать, прочитать, сверить со сделкой; годный счёт привязать к сделке в CRM."""
     import subprocess
     from app.invoice_check import parse_invoice_text, verify
-    for mid, deal_id, filename, url in conn.execute(
-            "SELECT file_mid, deal_id, filename, url FROM invoice_files WHERE status = 'new'").fetchall():
+    for mid, deal_id, filename, url, kind in conn.execute(
+            "SELECT file_mid, deal_id, filename, url, kind FROM invoice_files WHERE status = 'new'").fetchall():
         try:
             if not url:
                 raise RuntimeError("MAX не дал ссылку на файл")
             blob = httpx.get(url, timeout=60.0, follow_redirects=True).content
             out = subprocess.run(["pdftotext", "-layout", "-", "-"], input=blob, capture_output=True, timeout=60).stdout
-            parsed = parse_invoice_text(out.decode("utf-8", "replace"))
             facts = deal_facts(client, deal_id)
+            if kind == "upd":
+                process_upd(conn, mx, client, chat_id, mid, deal_id, filename, out.decode("utf-8", "replace"), facts)
+                continue
+            parsed = parse_invoice_text(out.decode("utf-8", "replace"))
             inv = crm_invoices(conn, client, parsed["number"], parsed["date"]) if parsed["number"] else None
             ok, bad, warn = verify(parsed, inv, facts)
             if not ok:
@@ -226,9 +281,9 @@ def process_new(conn: sqlite3.Connection, mx: Max, client: Any, chat_id: str) ->
 
 
 def deliver_pending(conn: sqlite3.Connection, mx: Max, client: Any, chat_id: str, only_login: str | None = None) -> None:
-    rows = conn.execute("SELECT file_mid, deal_id, filename, token, manager_login FROM invoice_files "
+    rows = conn.execute("SELECT file_mid, deal_id, filename, token, manager_login, kind FROM invoice_files "
                         "WHERE status = 'pending'").fetchall()
-    for mid, deal_id, filename, token, login in rows:
+    for mid, deal_id, filename, token, login, kind in rows:
         try:
             if not login:
                 d = client.get(f"deals/{deal_id}", include="responsible").get("data") or {}
@@ -245,20 +300,20 @@ def deliver_pending(conn: sqlite3.Connection, mx: Max, client: Any, chat_id: str
             if only_login and login != only_login:
                 continue
             uid_max = max_id_of(conn, login)
-            name = (conn.execute("SELECT display_name FROM managers WHERE vats_login = ?", (login,)).fetchone() or [login])[0]
+            name = (one(conn.execute("SELECT display_name FROM managers WHERE vats_login = ?", (login,))) or [login])[0]
             if uid_max is None:
-                if not conn.execute("SELECT 1 FROM max_state WHERE key = ?", (f"warned:{mid}",)).fetchone():
+                if not one(conn.execute("SELECT 1 FROM max_state WHERE key = ?", (f"warned:{mid}",))):
                     mx.send(chat_id=chat_id, reply_mid=mid,
                             text=f"⏳ {short(name)} ещё не подключил бота: пусть откроет личный чат с «Techno-res» "
                                  f"и выберет себя в списке. Счёт отправится сам.")
                     conn.execute("INSERT OR REPLACE INTO max_state (key, value) VALUES (?, '1')", (f"warned:{mid}",))
                     conn.commit()
                 continue
-            mx.send(user_id=uid_max, text=f"🧾 Счёт по сделке {deal_url(deal_id)}\n{filename}",
+            mx.send(user_id=uid_max, text=f"{'📄 УПД' if kind == 'upd' else '🧾 Счёт'} по сделке {deal_url(deal_id)}\n{filename}",
                     attachments=[{"type": "file", "payload": {"token": token}}])
             conn.execute("UPDATE invoice_files SET status = 'sent' WHERE file_mid = ?", (mid,))
             conn.commit()
-            mx.send(chat_id=chat_id, reply_mid=mid, text=f"✅ Счёт отправлен менеджеру: {short(name)}")
+            mx.send(chat_id=chat_id, reply_mid=mid, text=f"✅ {'УПД' if kind == 'upd' else 'Счёт'} отправлен менеджеру: {short(name)}")
             logger.info("счёт %s по сделке %s отправлен менеджеру %s", filename, deal_id, login)
         except Exception as e:  # noqa: BLE001
             logger.warning("доставка счёта %s не удалась: %s", mid, e)
@@ -300,7 +355,7 @@ def handle_update(conn: sqlite3.Connection, mx: Max, client: Any, chat_id: str, 
         uid = (cb.get("user") or {}).get("user_id")
         if payload.startswith("reg:") and uid:
             login = payload[4:]
-            row = conn.execute("SELECT display_name FROM managers WHERE vats_login = ?", (login,)).fetchone()
+            row = one(conn.execute("SELECT display_name FROM managers WHERE vats_login = ?", (login,)))
             if row:
                 conn.execute("INSERT OR REPLACE INTO manager_max (max_user_id, vats_login, name, at) VALUES (?, ?, ?, ?)",
                              (int(uid), login, row[0], datetime.now(timezone.utc).isoformat()))
@@ -316,7 +371,7 @@ def handle_update(conn: sqlite3.Connection, mx: Max, client: Any, chat_id: str, 
 
 
 def prompt(conn: sqlite3.Connection, mx: Max, uid: int) -> None:
-    r = conn.execute("SELECT name FROM manager_max WHERE max_user_id = ?", (uid,)).fetchone()
+    r = one(conn.execute("SELECT name FROM manager_max WHERE max_user_id = ?", (uid,)))
     if r:
         mx.send(user_id=uid, text=f"Вы уже подключены как {short(r[0])}. Счета по вашим сделкам приходят сюда. "
                                   f"Если выбрали не себя, выберите заново:", attachments=registration_keyboard(conn))
@@ -330,7 +385,7 @@ def loop(settings: Any, make_client: Any, connect_db: Any) -> None:
     conn = connect_db(settings.db_path)
     conn.execute("PRAGMA busy_timeout = 60000")   # базу делят несколько фоновых потоков дашборда
     conn.executescript(SCHEMA)
-    for col in ("url TEXT", "inv_id TEXT", "note TEXT"):
+    for col in ("url TEXT", "inv_id TEXT", "note TEXT", "kind TEXT NOT NULL DEFAULT 'invoice'"):
         try:
             conn.execute(f"ALTER TABLE invoice_files ADD COLUMN {col}")
         except sqlite3.OperationalError as e:
@@ -347,7 +402,7 @@ def loop(settings: Any, make_client: Any, connect_db: Any) -> None:
     last_group = 0.0
     while True:
         try:
-            m = conn.execute("SELECT value FROM max_state WHERE key = 'marker'").fetchone()
+            m = one(conn.execute("SELECT value FROM max_state WHERE key = 'marker'"))
             params = {"timeout": 8, "types": "bot_started,message_callback,message_created"}
             if m:
                 params["marker"] = int(m[0])

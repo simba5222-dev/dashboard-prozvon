@@ -44,3 +44,35 @@ def test_invoice_on_other_deal_and_missing_invoice():
 def test_unreadable_scan():
     ok, bad, _ = verify(parse_invoice_text(""), None, DEAL)
     assert not ok and any("номер" in b for b in bad)
+
+
+UPD = """Универсальный передаточный документ
+Счет-фактура № 651 от 21 ноября 2026 г.            (1)
+Продавец: ООО "СК ТЕХНОРЕСУРС"                      (2)
+ИНН/КПП продавца: 7811634064/780401001              (2б)
+Покупатель: АО "МЕТАЛЛУРГИЧЕСКИЙ ЗАВОД "ПЕТРОСТАЛЬ"   (6)
+ИНН/КПП покупателя: 7805059786/780501001            (6б)
+Всего к оплате (9)                       22 000,00      3 666,67      22 000,00
+"""
+DEAL_U = {"id": "3643745", "number": "66894", "inns": {"7805059786"}, "client": "Петросталь", "expected_total": 22000.0}
+
+
+def test_upd_parse_and_verify_ok():
+    from app.invoice_check import parse_upd_text, verify_upd
+    p = parse_upd_text(UPD)
+    assert (p["number"], p["date"], p["buyer_inn"], p["total"]) == ("651", "2026-11-21", "7805059786", 22000.0)
+    assert verify_upd(p, DEAL_U) == (True, [], [])
+
+
+def test_upd_wrong_customer_and_unreadable():
+    from app.invoice_check import parse_upd_text, verify_upd
+    ok, bad, _ = verify_upd(parse_upd_text(UPD), dict(DEAL_U, inns={"7804548657"}))
+    assert not ok and "покупатель в УПД" in bad[0]
+    ok, bad, _ = verify_upd(parse_upd_text(""), DEAL_U)
+    assert not ok and any("номер и дату" in b for b in bad)
+
+
+def test_upd_sum_mismatch_is_warning_only():
+    from app.invoice_check import parse_upd_text, verify_upd
+    ok, bad, warn = verify_upd(parse_upd_text(UPD), dict(DEAL_U, expected_total=30000.0))
+    assert ok and warn

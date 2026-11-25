@@ -369,6 +369,23 @@ async def synergy_invoice_request_hook(background: BackgroundTasks, request: Req
     return {"accepted": True}
 
 
+@app.post("/api/synergy-upd-request-hook")
+async def synergy_upd_request_hook(background: BackgroundTasks, request: Request) -> Any:
+    """Вебхук кнопки «Запросить УПД» (25.11.2026): номер сделки из тела, остальное из CRM (app/upd_request.py)."""
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    logger.info("вебхук «Запросить УПД»: %s", json.dumps(payload)[:300])
+
+    from app import upd_request
+
+    background.add_task(upd_request.handle_webhook_sync, payload)
+    return {"accepted": True}
+
+
 def _handle_inbound(app_ref: FastAPI, meta: dict[str, Any], audio: bytes) -> None:
     """Фоновая обработка звонка: своё соединение с базой, свои ошибки."""
     from app import inbound

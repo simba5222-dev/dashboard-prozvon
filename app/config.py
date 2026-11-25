@@ -187,6 +187,11 @@ class Settings(BaseSettings):
         default=False,
         description="Запрос счёта: менять в сделке контакт на компанию контакта (по ИНН). False — только писать в журнал, что сделали бы.",
     )
+    invoice_freight_create: bool = Field(
+        default=False,
+        description="Запрос счёта: создавать сделки на перевозку (трал) по полям «Нужна доставка?», «Кол-во рейсов», «Цена рейса». "
+        "False — только писать в сообщении, что было бы создано.",
+    )
     invoice_chat_id: str = Field(default="", description="Номер группы MAX «Счета менеджеров».")
     max_token: str = Field(default="", description="Токен бота MAX (тот же, что у /home/claude/max).")
     max_api: str = Field(default="https://platform-api2.max.ru", description="База API MAX.")
