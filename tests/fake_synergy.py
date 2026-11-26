@@ -45,11 +45,14 @@ class FakeSynergy:
     def link(self, name: str, deal: str, *items: dict) -> None:
         self.links.setdefault(name, {}).setdefault(deal, []).extend(items)
 
-    def _deal_json(self, did: str) -> dict:
+    def _deal_json(self, did: str, include: str = "") -> dict:
+        """Как настоящая Synergy: у связи `data` есть только если связь запрошена в `include`, иначе только ссылки (проверено 26.11.2026)."""
         d = self.deals[did]
+        wanted = {x.strip() for x in (include or "").split(",") if x.strip()}
         types = {"stage": "deal-stages", "status": "deal-statuses", "company": "companies", "contact": "contacts", "responsible": "users",
                  "source": "sources", "stage-category": "deal-stage-categories", "transport-type": "transport-types", "org-detail": "org-details"}
-        rel = {k: {"data": ({"type": types.get(k, k), "id": v} if v else None)} for k, v in d.get("rel", {}).items()}
+        rel = {k: ({"data": ({"type": types.get(k, k), "id": v} if v else None)} if k in wanted else {"links": {"related": f"/deals/{did}/{k}"}})
+               for k, v in d.get("rel", {}).items()}
         return {"id": did, "type": "deals", "attributes": {**d["attributes"], "customs": dict(d["attributes"].get("customs") or {})}, "relationships": rel}
 
     def add_payment(self, pid: str, amount: float, *, status: str = "not_executed", direction: str = "income", deal: str | None = None,
@@ -90,7 +93,7 @@ class FakeSynergy:
         if parts[0] == "deals" and len(parts) == 2:
             if parts[1] not in self.deals:
                 raise status_error(404)
-            return {"data": self._deal_json(parts[1])}
+            return {"data": self._deal_json(parts[1], params.get("include", ""))}
         if parts[0] == "deals" and len(parts) == 3 and parts[2] == "companies":
             c = self.deals[parts[1]].get("rel", {}).get("company")
             return {"data": [{"id": c, "type": "companies", "attributes": self.companies[c]}] if c else []}

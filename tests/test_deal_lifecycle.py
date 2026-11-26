@@ -413,7 +413,8 @@ def test_locked_deal_without_known_unlock_is_reported_not_silent(world):
     out, owner = close_period(w)
     assert w.fake.deals["D1"]["rel"]["stage"] == STAGE_CLOSED, "CRM не дала сменить этап"
     assert "вернуть этап «Работаем» не удалось" in out and "вручную" in out
-    assert w.conn.execute("SELECT status FROM period_closings").fetchone()[0] == "failed"
+    row = w.conn.execute("SELECT status, note FROM period_closings").fetchone()
+    assert row[0] == "reverted" and "НЕ возвращён" in row[1], "ничего не делали: повторное закрытие после ручного исправления — новое событие"
     assert "вернуть этап" in w.chat.private()[-1]["text"], "менеджер узнал"
 
 
@@ -483,7 +484,9 @@ def test_failed_stage_return_after_wrong_report_is_reported(world):
     w.fake.lock_field = "custom-LOCK"
     w.fake.deals["D1"]["attributes"]["customs"]["custom-LOCK"] = "Да"
     answer = pc.helper_rejected(w.conn, w.s, w.fake, "D1", "Анна П.", "рапорт не тот")
-    assert "этап вернуть не удалось" in answer and w.conn.execute("SELECT status FROM period_closings").fetchone()[0] == "failed"
+    assert "этап вернуть не удалось" in answer
+    row = w.conn.execute("SELECT status, note FROM period_closings").fetchone()
+    assert row[0] == "reverted" and "НЕ возвращён" in row[1], "откат уже сделан, повторное закрытие возможно"
 
 
 def test_upd_request_has_wrong_report_button(world):
@@ -496,3 +499,27 @@ def test_upd_request_has_wrong_report_button(world):
     close_period(w)
     kb = sent_files[0]["extra"][0]
     assert kb["type"] == "inline_keyboard" and kb["payload"]["buttons"][0][0]["payload"] == "wrong_report:D1"
+
+
+def test_stage_return_is_verified_with_relationships_requested(world):
+    """Регрессия 26.11: Synergy отдаёт этап сделки только при include=stage; без него проверка возврата ложно писала «не удалось»."""
+    w = world
+    remove_report(w)
+    out, owner = close_period(w)
+    assert "не удалось" not in out and "возвращена на этап «Работаем»" in out
+    assert w.fake.deals["D1"]["rel"]["stage"] == STAGE_WORK
+    plain = w.fake.get("deals/D1")["data"]["relationships"]["stage"]
+    assert "data" not in plain, "имитация честная: без include данных о связи нет"
+
+
+def test_failed_return_does_not_block_the_next_close(world):
+    w = world
+    w.fake.lock_field = "custom-LOCK"
+    w.fake.deals["D1"]["attributes"]["customs"]["custom-LOCK"] = "Да"
+    docs = list(w.fake.links["documents"]["D1"])
+    remove_report(w)
+    close_period(w)                                     # вернуть не вышло, но запись не должна «залипнуть»
+    w.fake.deals["D1"]["attributes"]["customs"].pop("custom-LOCK")
+    w.fake.links["documents"]["D1"] = docs              # менеджер снял запрет, приложил рапорт, снова перевёл на этап
+    out, _ = close_period(w)
+    assert out.startswith("✅ Закрытие периода")

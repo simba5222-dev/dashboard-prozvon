@@ -232,6 +232,15 @@ def release_failed(conn: sqlite3.Connection, deal_id: str, stage_id: str, why: s
     conn.commit()
 
 
+# Synergy отдаёт `data` у связи сделки (этап, статус, клиент, ответственный…) ТОЛЬКО если связь запрошена в include: иначе пусто
+# (проверено 26.11.2026; из-за этого «вернуть этап не удалось» писалось при удавшемся возврате). Читаем сделку только так.
+DEAL_INCLUDE = "stage,status,company,contact,responsible,source,stage-category,transport-type,org-detail"
+
+
+def read_deal(client: Any, deal_id: str) -> dict[str, Any]:
+    return client.get(f"deals/{deal_id}", include=DEAL_INCLUDE).get("data") or {}
+
+
 def deal_stage_id(deal_resource: dict[str, Any]) -> str:
     return str((((deal_resource.get("relationships") or {}).get("stage") or {}).get("data") or {}).get("id") or "")
 
@@ -274,7 +283,7 @@ def process(conn: sqlite3.Connection, s: Any, client: Any, deal_id: str, *, noti
     from app.invoice_request import field, plain
     from app.upd_request import pick_report
 
-    deal = client.get(f"deals/{deal_id}", include="stage,status").get("data") or {}
+    deal = read_deal(client, deal_id)
     stage_id = deal_stage_id(deal)
     if stage_id not in STAGE_NAMES:
         return f"сделка {deal_id}: этап {stage_id or '—'}, не «Период закрыт» и не «Работа завершена» — пропуск"
@@ -475,7 +484,7 @@ def set_status(client: Any, deal_id: str, status_id: str) -> bool:
     """Статус сделки («ДОЛГ !!!», «Оплачено», «Счет выставлен»). Верим только перечитанному."""
     try:
         client.patch(f"deals/{deal_id}/relationships/status", {"data": {"type": "deal-statuses", "id": str(status_id)}})
-        cur = rel_id(client.get(f"deals/{deal_id}").get("data") or {}, "status")
+        cur = rel_id(read_deal(client, deal_id), "status")
         return cur == str(status_id)
     except Exception as e:  # noqa: BLE001
         logger.warning("статус %s сделке %s не поставлен: %s", status_id, deal_id, e)
@@ -485,7 +494,7 @@ def set_status(client: Any, deal_id: str, status_id: str) -> bool:
 def mark_invoiced(client: Any, deal_id: str) -> str:
     """Счёт привязан к сделке → статус «Счет выставлен». Чужие статусы не затираем: ставим только поверх «Без статуса»."""
     try:
-        cur = rel_id(client.get(f"deals/{deal_id}").get("data") or {}, "status")
+        cur = rel_id(read_deal(client, deal_id), "status")
     except Exception as e:  # noqa: BLE001
         return f"Статус не прочитан ({str(e)[:60]})"
     if cur not in (None, STATUS_NONE):
@@ -536,7 +545,7 @@ def create_continuation(conn: sqlite3.Connection, client: Any, parent: dict[str,
                  (child_id, number, str(parent_id), str(stage_id)))
     conn.commit()
     notes: list[str] = []
-    back = client.get(f"deals/{child_id}").get("data") or {}
+    back = read_deal(client, child_id)
     bcu = (back.get("attributes") or {}).get("customs") or {}
     pcu = (parent.get("attributes") or {}).get("customs") or {}
     if deal_stage_id(back) != STAGE_NEW:
@@ -686,7 +695,7 @@ def execute_live(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str, 
     if getattr(s, "period_status", False) and not steps.get("status") and kind in ("debt", "surplus", "zero"):
         want = STATUS_DEBT if kind == "debt" else STATUS_PAID
         try:
-            prev = rel_id(client.get(f"deals/{deal_id}").get("data") or {}, "status")
+            prev = rel_id(read_deal(client, deal_id), "status")
         except Exception:  # noqa: BLE001
             prev = None
         _step_set(conn, deal_id, stage_id, prev_status=prev)
@@ -729,7 +738,7 @@ def revert_stage(client: Any, s: Any, deal_id: str) -> tuple[bool, str, str]:
         return False, name, f"не удалось снять запрет редактирования ({str(e)[:100]})"
     try:
         client.patch(f"deals/{deal_id}/relationships/stage", {"data": {"type": "deal-stages", "id": target}})
-        now = deal_stage_id(client.get(f"deals/{deal_id}").get("data") or {})
+        now = deal_stage_id(read_deal(client, deal_id))
     except Exception as e:  # noqa: BLE001
         return False, name, f"этап не сменился ({str(e)[:100]}); {note}. Если сделка защищена от редактирования, снимите запрет вручную"
     if now != target:
@@ -743,7 +752,7 @@ def reject_closing(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str
     ok, stage_name, note = revert_stage(client, s, deal_id)
     number = (deal.get("attributes") or {}).get("number") or deal_id
     conn.execute("UPDATE period_closings SET status = ?, note = ? WHERE deal_id = ? AND stage_id = ?",
-                 ("reverted" if ok else "failed", f"{who}: {reason}; {note}"[:500], str(deal_id), str(stage_id)))
+                 ("reverted", f"{who}: {reason}; этап {'возвращён' if ok else 'НЕ возвращён'}: {note}"[:500], str(deal_id), str(stage_id)))
     conn.commit()
     if ok:
         text = (f"⛔ Сделка №{number} возвращена на этап «{stage_name}»: {reason}.\n"
@@ -827,13 +836,13 @@ def helper_rejected(conn: sqlite3.Connection, s: Any, client: Any, deal_id: str,
     if not row:
         return f"Не нашёл закрытие периода по сделке {deal_id}: возможно, оно уже отменено или сделка не закрывалась через систему."
     stage_id = row[0]
-    deal = client.get(f"deals/{deal_id}").get("data") or {}
+    deal = read_deal(client, deal_id)
     deal["id"] = str(deal_id)
     number = (deal.get("attributes") or {}).get("number") or deal_id
     lines = undo_closing(conn, s, client, deal_id, stage_id)
     ok, stage_name, note = revert_stage(client, s, deal_id)
     conn.execute("UPDATE period_closings SET status = ?, note = ? WHERE deal_id = ? AND stage_id = ?",
-                 ("reverted" if ok else "failed", f"{who}: {reason}; откат: {'; '.join(lines)}; {note}"[:500], str(deal_id), stage_id))
+                 ("reverted", f"{who}: {reason}; откат: {'; '.join(lines)}; этап {'возвращён' if ok else 'НЕ возвращён'}: {note}"[:500], str(deal_id), stage_id))
     conn.commit()
     done = "\n".join(f"• {x}" for x in lines)
     if ok:
