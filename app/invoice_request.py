@@ -184,6 +184,50 @@ def send_max(token: str, api: str, chat_id: str, text: str) -> str:
     return str(((data.get("message") or {}).get("body") or {}).get("mid") or "")
 
 
+def money(value: float) -> str:
+    """70000 → «70 000 ₽», 70000.5 → «70 000,50 ₽»."""
+    txt = f"{value:,.2f}".replace(",", " ").replace(".", ",")
+    return (txt[:-3] if txt.endswith(",00") else txt) + " ₽"
+
+
+def deal_sum(deal: dict[str, Any]) -> float | None:
+    """Сумма запроса: «Кол-во ед» × «Ставка З» (так решил владелец 26.11.2026). Нет любого из чисел — None."""
+    cu = (deal.get("attributes") or {}).get("customs") or {}
+    try:
+        qty, rate = float(cu.get("custom-27801")), float(cu.get("custom-83"))
+    except (TypeError, ValueError):
+        return None
+    return qty * rate
+
+
+def confirm_text(company: str, transports: list[str], total: float | None) -> str:
+    what = ", ".join(transports) if transports else "транспорт не указан"
+    price = f"на сумму {money(total)}" if total is not None else "(сумма не указана: нет количества или «Ставка З»)"
+    return f"Заявка на оформление счёта для «{company or 'клиент не указан'}» за «{what}» {price} отправлена."
+
+
+def confirm_to_manager(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str, Any], deal_id: str, company: str,
+                       transports: list[str]) -> None:
+    """Личное сообщение ответственному менеджеру: его запрос ушёл помощникам. Не получилось (менеджер ещё не подключил
+    бота, MAX не ответил) — запрос от этого не страдает, только пишем в журнал."""
+    try:
+        from app.invoice_max import Max, manager_for_user, max_id_of
+        uid = (((deal.get("relationships") or {}).get("responsible") or {}).get("data") or {}).get("id")
+        if not uid:
+            logger.info("подтверждение менеджеру по сделке %s: ответственный не указан", deal_id)
+            return
+        attrs = (client.get(f"users/{uid}").get("data") or {}).get("attributes") or {}
+        mgr = manager_for_user(conn, str(uid), person(attrs))
+        mid = max_id_of(conn, mgr[0]) if mgr else None
+        if mid is None:
+            logger.info("подтверждение менеджеру по сделке %s: %s не подключил бота MAX", deal_id, mgr[0] if mgr else "менеджер не найден")
+            return
+        Max(s.max_token, s.max_api).send(user_id=mid, text=confirm_text(company, transports, deal_sum(deal)))
+        logger.info("подтверждение менеджеру %s по сделке %s отправлено", mgr[0], deal_id)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("подтверждение менеджеру по сделке %s не отправлено: %s", deal_id, e)
+
+
 WEBHOOK_TTL = 180   # замок вебхука старше этого считаем брошенным (процесс упал)
 
 
@@ -328,11 +372,15 @@ def _handle_locked(deal_id: str, s: Any, conn: sqlite3.Connection) -> None:
         conn.commit()
         logger.info("запрос счёта: сделка %s записана без отправки (выключатель или нет настроек MAX)", deal_id)
         return
+    sent_ok = False
     try:
         mid = send_max(s.max_token, s.max_api, s.invoice_chat_id, text)
         conn.execute("UPDATE invoice_requests SET status='sent', max_mid=? WHERE id=?", (mid, row_id))
         logger.info("запрос счёта: сделка %s отправлена в MAX (%s)", deal_id, mid)
+        sent_ok = True
     except Exception as e:  # noqa: BLE001
         conn.execute("UPDATE invoice_requests SET status='failed', error=? WHERE id=?", (str(e)[:500], row_id))
         logger.warning("запрос счёта: сделка %s — отправка в MAX не удалась (%s)", deal_id, e)
     conn.commit()
+    if sent_ok:
+        confirm_to_manager(conn, s, client, deal, deal_id, company, transports)

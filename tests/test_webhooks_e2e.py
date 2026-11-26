@@ -183,3 +183,85 @@ def test_upd_pick_report_prefers_latest_named_report():
     assert ur.pick_report([doc("Скан.pdf")])["attributes"]["download-link"] == "http://crm/f"      # единственный файл — берём
     assert ur.pick_report([doc("A.pdf"), doc("B.pdf")]) is None
     assert ur.pick_report([{"attributes": {"name": "рапорт", "download-link": None}}]) is None
+
+
+# ───────────── подтверждение менеджеру в личку ─────────────
+
+def connect_manager(env, mid=555):
+    env.conn.executescript("""CREATE TABLE IF NOT EXISTS managers (vats_login TEXT, display_name TEXT, phone TEXT, active INTEGER DEFAULT 1, is_demo INTEGER DEFAULT 0, synergy_user TEXT);
+        CREATE TABLE IF NOT EXISTS manager_max (max_user_id INTEGER PRIMARY KEY, vats_login TEXT NOT NULL, name TEXT, at TEXT NOT NULL);""")
+    env.conn.execute("INSERT INTO managers VALUES ('bykov','Быков Иван','',1,0,'U1')")
+    env.conn.execute("INSERT INTO manager_max VALUES (?,?,?,'now')", (mid, "bykov", "Быков Иван"))
+    env.conn.commit()
+
+
+def private(env):
+    return [x for x in FakeMax.sent if x.get("user_id")]
+
+
+@pytest.mark.parametrize("value,text", [(70000, "70 000 ₽"), (70000.5, "70 000,50 ₽"), (1234567.89, "1 234 567,89 ₽"), (0, "0 ₽"), (999, "999 ₽")])
+def test_money_format(value, text):
+    assert ir.money(value) == text
+
+
+def test_manager_gets_confirmation_with_company_transport_and_sum(env):
+    connect_manager(env)
+    ir._handle_locked("D1", env.s, env.conn)
+    msg, = private(env)
+    assert msg["user_id"] == 555
+    assert msg["text"] == "Заявка на оформление счёта для «ООО ТЕХНОСТРОЙ» за «Автокран 25 т» на сумму 36 000 ₽ отправлена."   # 4 ед × 9000
+
+
+def test_confirmation_sum_is_quantity_times_rate(env):
+    connect_manager(env)
+    cu = env.crm.deal["attributes"]["customs"]; cu["custom-27801"] = 12.5; cu["custom-83"] = 1800
+    ir._handle_locked("D1", env.s, env.conn)
+    assert "на сумму 22 500 ₽" in private(env)[0]["text"]
+
+
+@pytest.mark.parametrize("drop", ["custom-27801", "custom-83"])
+def test_confirmation_without_quantity_or_rate_says_sum_is_missing(env, drop):
+    connect_manager(env)
+    env.crm.deal["attributes"]["customs"].pop(drop)
+    ir._handle_locked("D1", env.s, env.conn)
+    assert "сумма не указана" in private(env)[0]["text"] and "на сумму" not in private(env)[0]["text"]
+
+
+def test_no_confirmation_if_manager_has_not_connected_bot(env):
+    ir._handle_locked("D1", env.s, env.conn)         # таблиц менеджеров нет вовсе
+    assert private(env) == [] and len([x for x in FakeMax.sent if "text" in x and "user_id" not in x]) == 1
+    assert rows(env) == [("sent", "invoice", None)], "запрос помощникам от этого не страдает"
+
+
+def test_confirmation_failure_does_not_break_the_request(env, monkeypatch):
+    connect_manager(env)
+    class Broken(FakeMax):
+        def send(self, **kw): raise RuntimeError("MAX 500")
+    monkeypatch.setattr("app.invoice_max.Max", Broken)
+    ir._handle_locked("D1", env.s, env.conn)
+    assert rows(env) == [("sent", "invoice", None)]
+
+
+def test_no_confirmation_when_group_message_failed_or_dry(env, monkeypatch):
+    connect_manager(env)
+    env.s.invoice_max_send = False
+    ir._handle_locked("D1", env.s, env.conn)
+    assert private(env) == []
+    env.s.invoice_max_send = True
+    monkeypatch.setattr(ir, "send_max", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("MAX 500")))
+    env.conn.execute("DELETE FROM invoice_requests"); env.conn.commit()
+    ir._handle_locked("D1", env.s, env.conn)
+    assert private(env) == [], "если помощникам запрос не ушёл, менеджеру «отправлено» писать нельзя"
+
+
+def test_no_confirmation_for_blocked_freight_request(env):
+    connect_manager(env)
+    env.crm.deal["attributes"]["customs"].update({"custom-30793": ["Трал"], "custom-30796": ["2"], "custom-30795": 9000})
+    ir._handle_locked("D1", env.s, env.conn)
+    assert private(env) == []
+
+
+def test_repeated_press_does_not_spam_manager(env):
+    connect_manager(env)
+    ir._handle_locked("D1", env.s, env.conn); ir._handle_locked("D1", env.s, env.conn)
+    assert len(private(env)) == 1
