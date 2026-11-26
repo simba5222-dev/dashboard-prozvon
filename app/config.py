@@ -197,6 +197,14 @@ class Settings(BaseSettings):
         description="После успешного запроса счёта очищать в сделке «Кол-во ед», «Ед», «Чем везем», «Кол-во рейсов», «Цена рейса» "
         "(по одной сделке бывает несколько счетов, 26.11.2026). False — поля не трогаем.",
     )
+    period_close_enabled: bool = Field(
+        default=False,
+        description="Вебхук «сделка переведена на Период закрыт / Работа завершена»: считать и сообщать владельцу (режим показа, 26.11.2026).",
+    )
+    period_upd_auto: bool = Field(default=False, description="При закрытии периода сам отправлять помощнику запрос УПД с рапортом.")
+    period_create_deal: bool = Field(default=False, description="При закрытии периода создавать новую сделку (не для «Работа завершена»).")
+    period_transfer: bool = Field(default=False, description="Переносить остаток в новую сделку: переплату разбиением платежей, долг поправкой.")
+    period_notify_user: str = Field(default="15348652", description="Кому в личку MAX слать отчёт о закрытии периода (user_id).")
     invoice_chat_id: str = Field(default="", description="Номер группы MAX «Счета менеджеров».")
     max_token: str = Field(default="", description="Токен бота MAX (тот же, что у /home/claude/max).")
     max_api: str = Field(default="https://platform-api2.max.ru", description="База API MAX.")

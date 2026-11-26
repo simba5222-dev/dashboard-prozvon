@@ -1,0 +1,10 @@
+[Unit]
+Description=Дашборд: раз в 5 минут проверять закрытие периода сделок
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

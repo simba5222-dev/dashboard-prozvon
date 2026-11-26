@@ -51,6 +51,12 @@ def build_text(deal: dict[str, Any], deal_id: str, *, client_name: str, inn: str
     except (TypeError, ValueError):
         hours = str(cu.get("custom-11379") or "")
     price = field(body, "Ц наша") or str(cu.get("custom-83") or "")
+    try:
+        total = float(cu.get("custom-11379")) * float(cu.get("custom-83"))
+        upd_total = (f"{total:,.2f}".replace(",", " ").replace(".", ",")[:-3] if abs(total - round(total)) < 0.005
+                     else f"{total:,.2f}".replace(",", " ").replace(".", ",")) + " ₽"
+    except (TypeError, ValueError):
+        upd_total = ""
     lines = [f"📄 Запрос УПД по сделке №{a.get('number') or deal_id}",
              f"Клиент: {client_name or 'Клиент не указан'}" + (f" ИНН : {inn}" if inn else ""),
              "Транспорт: " + ("; ".join(transports) if transports else "не указан"),
@@ -59,6 +65,7 @@ def build_text(deal: dict[str, Any], deal_id: str, *, client_name: str, inn: str
              f"Период работ: {period}",
              f"Часы З: {hours}",
              f"Ц наша: {price}",
+             *([f"Сумма УПД: {upd_total} (Часы З × Ставка З)"] if upd_total else []),
              DEAL_URL.format(deal_id),
              "Менеджер(ы): " + (", ".join(managers) if managers else "не указан"),
              "Рапорт — файл в этом сообщении. Ответьте на него файлом УПД."]

@@ -386,6 +386,24 @@ async def synergy_upd_request_hook(background: BackgroundTasks, request: Request
     return {"accepted": True}
 
 
+@app.post("/api/synergy-period-closed-hook")
+async def synergy_period_closed_hook(background: BackgroundTasks, request: Request) -> Any:
+    """Вебхук сценария CRM «сделка переведена на этап Период закрыт / Работа завершена» (26.11.2026):
+    номер сделки из тела, этап и всё остальное перечитываем из CRM (app/period_close.py)."""
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    logger.info("вебхук «Период закрыт»: %s", json.dumps(payload)[:300])
+
+    from app import period_close
+
+    background.add_task(period_close.handle_webhook_sync, payload)
+    return {"accepted": True}
+
+
 def _handle_inbound(app_ref: FastAPI, meta: dict[str, Any], audio: bytes) -> None:
     """Фоновая обработка звонка: своё соединение с базой, свои ошибки."""
     from app import inbound

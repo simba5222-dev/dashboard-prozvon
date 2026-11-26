@@ -870,12 +870,10 @@ class _Busy:
             logger.exception("снять замок платежа %s", self.pid)
 
 
-def _recount_deal(cl: SynergyClient, deal_id: str) -> float:
-    """Сумма проведённых приходов сделки -> custom-30778 (то же правило, что у таймера dashboard-deal-payments).
-
-    Synergy отдаёт `record-count` — сколько платежей у сделки всего. Получили меньше (список обрезан) — докачиваем
-    страницы; не вышло — НЕ пишем заниженную сумму, а сообщаем: старая цифра лучше неверной (проверено 26.11.2026:
-    на вложенном списке `per_page` не действует, поэтому полагаться на «первую страницу» нельзя)."""
+def deal_payments(cl: SynergyClient, deal_id: str) -> list[dict]:
+    """Все платежи сделки, ПОЛНЫМ списком. Synergy отдаёт `record-count` — сколько платежей у сделки всего. Получили меньше
+    (список обрезан) — докачиваем страницы; не вышло — ошибка, а не неполный список (проверено 26.11.2026: на вложенном
+    списке `per_page` не действует, поэтому полагаться на «первую страницу» нельзя)."""
     rows: list[dict] = []
     page, expected = 1, None
     while page <= 20:
@@ -892,6 +890,12 @@ def _recount_deal(cl: SynergyClient, deal_id: str) -> float:
         page += 1
     if expected is not None and len(rows) < int(expected):
         raise RuntimeError(f"у сделки {deal_id} платежей {expected}, получено {len(rows)}: сумму не пишу, чтобы не занизить")
+    return rows
+
+
+def _recount_deal(cl: SynergyClient, deal_id: str) -> float:
+    """Сумма проведённых приходов сделки -> custom-30778 (то же правило, что у таймера dashboard-deal-payments)."""
+    rows = deal_payments(cl, deal_id)
     total = 0.0
     for p in rows:
         a = p["attributes"]

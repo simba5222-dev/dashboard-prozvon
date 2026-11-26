@@ -1,0 +1,13 @@
+[Unit]
+Description=Дашборд: сторож закрытия периода сделки (подбирает «Период закрыт» без вебхука)
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Под claude. В режиме показа ничего не пишет в CRM, только читает и сообщает владельцу.
+User=claude
+Group=claude
+UMask=0002
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/.venv/bin/python scripts/period_close_sweep.py
+TimeoutStartSec=300
