@@ -37,8 +37,25 @@ class CRM:
             return {"data": {"attributes": {"name": "ООО РПК", "inn": "4703183323"}}}
         raise AssertionError(path)
 
-    def patch(self, *a, **k):
-        raise AssertionError("в этом тесте CRM не должна меняться")
+    clear_mode = "ok"          # ok | lists_need_empty_list | never
+    patches = []
+
+    def patch(self, path, body):
+        """Запись в сделку: очистка полей. Списки Synergy иногда не принимает как null — режим `lists_need_empty_list`."""
+        CRM.patches.append((path, body))
+        parts = path.split("/")
+        assert parts[0] == "deals" and len(parts) == 2, f"неожиданная запись {path}"
+        cu = self.deal["attributes"]["customs"]
+        for k, v in (body["data"]["attributes"].get("customs") or {}).items():
+            if self.clear_mode == "never":
+                continue
+            if self.clear_mode == "lists_need_empty_list" and k in ("custom-27802", "custom-30793", "custom-30796") and v is None:
+                continue
+            if v is None or v == [] or v == "":
+                cu.pop(k, None)
+            else:
+                cu[k] = v
+        return {}
 
 
 class FakeMax:
@@ -59,6 +76,7 @@ def settings(tmp_path, send=True):
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
     FakeMax.sent = []
+    CRM.patches = []
     crm = CRM()
     monkeypatch.setattr("app.collector.SynergyClient", lambda **k: crm)
     monkeypatch.setattr(ir, "send_max", lambda token, api, chat, text: FakeMax.sent.append({"text": text}) or "mid-1")
@@ -219,7 +237,7 @@ def test_confirmation_sum_is_quantity_times_rate(env):
     assert "на сумму 22 500 ₽" in private(env)[0]["text"]
 
 
-@pytest.mark.parametrize("drop", ["custom-27801", "custom-83"])
+@pytest.mark.parametrize("drop", ["custom-83"])
 def test_confirmation_without_quantity_or_rate_says_sum_is_missing(env, drop):
     connect_manager(env)
     env.crm.deal["attributes"]["customs"].pop(drop)
@@ -315,3 +333,112 @@ def test_manager_receives_sum_with_delivery_end_to_end(env, monkeypatch):
     monkeypatch.setattr("app.freight_deals.verify_created", lambda *a, **k: (True, []))
     ir._handle_locked("D1", env.s, env.conn)
     assert "на сумму 45 000 ₽ (техника 36 000 ₽ + доставка 9 000 ₽" in private(env)[0]["text"]
+
+
+# ───────────── очистка полей после запроса (по одной сделке бывает несколько счетов) ─────────────
+
+CLEARED = ("custom-27801", "custom-27802", "custom-30793", "custom-30796", "custom-30795")
+
+
+def with_clear(env):
+    env.s.invoice_clear_fields = True
+    return env
+
+
+def test_fields_are_cleared_after_successful_request(env):
+    with_clear(env)
+    freight_deal(env)
+    env.s.invoice_freight_create = True
+    import app.freight_deals as fd
+    fd_orig = (fd.ensure_deals, fd.verify_created)
+    fd.ensure_deals = lambda *a, **k: (["700001", "700002"], "")
+    fd.verify_created = lambda *a, **k: (True, [])
+    try:
+        ir._handle_locked("D1", env.s, env.conn)
+    finally:
+        fd.ensure_deals, fd.verify_created = fd_orig
+    cu = env.crm.deal["attributes"]["customs"]
+    assert all(k not in cu for k in CLEARED), cu
+    assert cu["custom-83"] == 9000, "«Ставка З» не очищается: это цена, она остаётся"
+    assert len(FakeMax.sent) == 1 and "ИТОГО к счёту: 45 000 ₽" in FakeMax.sent[0]["text"], "помощникам ушли данные ДО очистки"
+
+
+def test_second_invoice_for_the_same_deal_works(env):
+    """Главное: после очистки менеджер вводит новые данные и запрашивает следующий счёт по той же сделке."""
+    with_clear(env)
+    ir._handle_locked("D1", env.s, env.conn)
+    assert "ИТОГО к счёту: 36 000 ₽" in FakeMax.sent[0]["text"]
+    old = (ir.datetime.now(ir.timezone.utc) - ir.timedelta(minutes=30)).isoformat()
+    env.conn.execute("UPDATE invoice_requests SET created_at = ?", (old,)); env.conn.commit()
+    cu = env.crm.deal["attributes"]["customs"]
+    cu.update({"custom-27801": 5, "custom-27802": ["Смена"]})
+    ir._handle_locked("D1", env.s, env.conn)
+    assert "ИТОГО к счёту: 45 000 ₽" in FakeMax.sent[1]["text"] and len(FakeMax.sent) == 2      # 5 × 9000
+
+
+def test_lists_that_refuse_null_are_cleared_with_empty_list(env):
+    with_clear(env)
+    env.crm.clear_mode = "lists_need_empty_list"
+    cu = env.crm.deal["attributes"]["customs"]; cu["custom-30793"] = ["Трал"]
+    left = ir.clear_request_fields(env.crm, "D1")
+    assert left == [] and "custom-27802" not in env.crm.deal["attributes"]["customs"] and "custom-30793" not in env.crm.deal["attributes"]["customs"]
+
+
+def test_clearing_failure_is_reported_not_silent(env):
+    with_clear(env)
+    env.crm.clear_mode = "never"
+    ir._handle_locked("D1", env.s, env.conn)
+    warn = [x["text"] for x in FakeMax.sent if "не очистились" in x.get("text", "")]
+    assert len(warn) == 1 and "Кол-во ед" in warn[0] and "Очистите их вручную" in warn[0]
+    assert rows(env) == [("sent", "invoice", None)], "запрос от этого не страдает"
+
+
+def test_clearing_is_off_by_default(env):
+    ir._handle_locked("D1", env.s, env.conn)
+    assert env.crm.deal["attributes"]["customs"]["custom-27801"] == 4 and CRM.patches == []
+
+
+def test_nothing_cleared_if_request_did_not_reach_helpers(env, monkeypatch):
+    with_clear(env)
+    monkeypatch.setattr(ir, "send_max", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("MAX 500")))
+    ir._handle_locked("D1", env.s, env.conn)
+    assert env.crm.deal["attributes"]["customs"]["custom-27801"] == 4 and CRM.patches == [], "данные нужны для повторной попытки"
+    env.s.invoice_max_send = False
+    env.conn.execute("DELETE FROM invoice_requests"); env.conn.commit()
+    ir._handle_locked("D1", env.s, env.conn)
+    assert CRM.patches == [], "в сухом режиме CRM не трогаем"
+
+
+def test_double_press_after_clearing_stays_silent(env):
+    with_clear(env)
+    ir._handle_locked("D1", env.s, env.conn)
+    n = len(FakeMax.sent)
+    ir._handle_locked("D1", env.s, env.conn)         # сразу второе нажатие: поля уже пустые
+    assert len(FakeMax.sent) == n and rows(env) == [("sent", "invoice", None)]
+
+
+def test_genuinely_empty_request_is_reported_to_group(env):
+    with_clear(env)
+    for k in CLEARED:
+        env.crm.deal["attributes"]["customs"].pop(k, None)
+    ir._handle_locked("D1", env.s, env.conn)
+    assert len(FakeMax.sent) == 1 and "НЕ отправлен: не заполнено «Кол-во ед»" in FakeMax.sent[0]["text"]
+    assert rows(env)[0][0] == "empty"
+
+
+def test_delivery_only_request_is_not_empty(env):
+    for k in ("custom-27801", "custom-27802"):
+        env.crm.deal["attributes"]["customs"].pop(k, None)
+    freight_deal(env)
+    assert ir.request_is_empty(env.crm.deal) is False
+
+
+def test_request_total_is_stored_for_invoice_check(env):
+    with_clear(env)
+    ir._handle_locked("D1", env.s, env.conn)
+    assert env.conn.execute("SELECT total FROM invoice_requests").fetchone()[0] == 36000.0
+
+
+def test_no_quantity_and_no_delivery_is_an_empty_request(env):
+    env.crm.deal["attributes"]["customs"].pop("custom-27801")
+    assert ir.request_is_empty(env.crm.deal) is True

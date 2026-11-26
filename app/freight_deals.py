@@ -97,6 +97,15 @@ def _claim(conn: sqlite3.Connection, parent_id: str, trip: int) -> bool:
         return False
 
 
+def archive(conn: sqlite3.Connection, parent_id: str, request_id: Any) -> int:
+    """Запрос счёта по сделке выполнен и поля очищены: его рейсы переходят в архив (ключ сделка#запрос), чтобы следующий
+    счёт по той же сделке создал СВОИ сделки на перевозку, а не принял старые за свои."""
+    conn.executescript(SCHEMA)
+    cur = conn.execute("UPDATE freight_deals SET parent_deal_id = ? WHERE parent_deal_id = ?", (f"{parent_id}#{request_id}", parent_id))
+    conn.commit()
+    return cur.rowcount
+
+
 def ensure_deals(conn: sqlite3.Connection, client: Any, parent: dict[str, Any], parent_id: str, deal_url: str,
                  *, create: bool) -> tuple[list[str], str]:
     """Создать недостающие сделки на перевозку. Возвращает (номера сделок в виде строк для сообщения, пояснение)."""

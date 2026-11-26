@@ -177,3 +177,28 @@ def test_simultaneous_button_presses_create_each_trip_once(tmp_path):
     [t.start() for t in ts]
     [t.join() for t in ts]
     assert len(crm.posts) == 3, f"создано сделок на перевозку: {len(crm.posts)} вместо 3"
+
+
+def test_second_invoice_on_same_deal_gets_its_own_freight_deals(conn):
+    """По одной сделке несколько счетов: рейсы первого счёта уходят в архив, второй счёт создаёт свои сделки."""
+    crm = FakeCRM()
+    made1, _ = fd.ensure_deals(conn, crm, parent(trips="2", price=9000.0), "P1", "u", create=True)
+    assert len(made1) == 2
+    assert fd.archive(conn, "P1", 25) == 2
+    made2, note = fd.ensure_deals(conn, crm, parent(trips="1", price=4000.0), "P1", "u", create=True)
+    assert len(made2) == 1 and note == "" and len(crm.posts) == 3 and made2[0] not in made1
+    ok, problems = fd.verify_created(conn, crm, parent(trips="1", price=4000.0), "P1")
+    assert ok, problems
+    # архив не мешает идемпотентности нового счёта
+    fd.ensure_deals(conn, crm, parent(trips="1", price=4000.0), "P1", "u", create=True)
+    assert len(crm.posts) == 3
+
+
+def test_without_archive_old_freight_would_be_reused_and_blocked(conn):
+    """Зачем нужен архив: без него второй счёт принял бы старые рейсы за свои и упёрся в несовпадение цены."""
+    crm = FakeCRM()
+    fd.ensure_deals(conn, crm, parent(trips="1", price=9000.0), "P1", "u", create=True)
+    fd.ensure_deals(conn, crm, parent(trips="1", price=4000.0), "P1", "u", create=True)
+    assert len(crm.posts) == 1
+    ok, problems = fd.verify_created(conn, crm, parent(trips="1", price=4000.0), "P1")
+    assert not ok and any("Ставка З" in x for x in problems)

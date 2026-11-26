@@ -50,7 +50,7 @@ class CRM:
 def env(tmp_path, monkeypatch):
     db = sqlite3.connect(str(tmp_path / "i.db"))
     db.executescript(pu.SCHEMA + im.SCHEMA + """
-        CREATE TABLE invoice_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, deal_id TEXT, created_at TEXT, status TEXT, text TEXT, max_mid TEXT, error TEXT, kind TEXT DEFAULT 'invoice');
+        CREATE TABLE invoice_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, deal_id TEXT, created_at TEXT, status TEXT, text TEXT, max_mid TEXT, error TEXT, kind TEXT DEFAULT 'invoice', total REAL);
         CREATE TABLE managers (vats_login TEXT, display_name TEXT, phone TEXT, active INTEGER DEFAULT 1, is_demo INTEGER DEFAULT 0, synergy_user TEXT);""")
     for col in ("url TEXT", "inv_id TEXT", "note TEXT", "kind TEXT NOT NULL DEFAULT 'invoice'"):
         db.execute(f"ALTER TABLE invoice_files ADD COLUMN {col}")
@@ -234,3 +234,28 @@ def test_scan_group_takes_only_replies_with_file_to_our_requests(env):
     assert im.scan_group(env.db, env.mx, "-1", bot_id=99) == [], "прочитанное повторно не берётся"
     assert env.db.execute("SELECT filename FROM invoice_files WHERE file_mid='a7'").fetchone()[0] == "f0.pdf", \
         "из двух файлов в одном сообщении берётся только первый"
+
+
+def test_invoice_amount_is_checked_against_the_request_not_the_cleared_deal(env):
+    """После запроса поля сделки очищены: сумму для сверки берём из самого запроса (26.11.2026)."""
+    env.crm.deal["attributes"]["customs"].pop("custom-27801")                       # поля очищены
+    env.db.execute("INSERT INTO invoice_requests (id, deal_id, created_at, status, total, kind) VALUES (1,'D1','now','sent',50000,'invoice')")
+    env.db.commit()
+    env.text = good_invoice(); add_file(env); run(env)                               # в счёте 70 000, в запросе просили 50 000
+    assert status(env)[0] == "pending" and "сумма счёта 70 000,00 ₽, а в запросе 50 000,00 ₽" in env.mx.sent[-1]["text"]
+
+
+def test_amount_not_warned_when_it_matches_request(env):
+    env.db.execute("INSERT INTO invoice_requests (id, deal_id, created_at, status, total, kind) VALUES (1,'D1','now','sent',70000,'invoice')")
+    env.db.commit()
+    env.text = good_invoice(); add_file(env); run(env)
+    assert status(env)[0] == "pending" and "⚠️" not in env.mx.sent[-1]["text"]
+
+
+def test_check_still_works_before_total_column_exists(env):
+    """Сразу после обновления колонки `total` в базе ещё нет: проверка счёта обязана работать, а не падать."""
+    env.db.execute("ALTER TABLE invoice_requests RENAME TO old"); env.db.execute(
+        "CREATE TABLE invoice_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, deal_id TEXT, created_at TEXT, status TEXT, text TEXT, max_mid TEXT, error TEXT, kind TEXT DEFAULT 'invoice')")
+    env.db.commit()
+    env.text = good_invoice(); add_file(env); run(env)
+    assert status(env)[0] == "pending"

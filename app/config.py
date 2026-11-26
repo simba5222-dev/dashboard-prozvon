@@ -192,6 +192,11 @@ class Settings(BaseSettings):
         description="Запрос счёта: создавать сделки на перевозку (трал) по полям «Нужна доставка?», «Кол-во рейсов», «Цена рейса». "
         "False — только писать в сообщении, что было бы создано.",
     )
+    invoice_clear_fields: bool = Field(
+        default=False,
+        description="После успешного запроса счёта очищать в сделке «Кол-во ед», «Ед», «Чем везем», «Кол-во рейсов», «Цена рейса» "
+        "(по одной сделке бывает несколько счетов, 26.11.2026). False — поля не трогаем.",
+    )
     invoice_chat_id: str = Field(default="", description="Номер группы MAX «Счета менеджеров».")
     max_token: str = Field(default="", description="Токен бота MAX (тот же, что у /home/claude/max).")
     max_api: str = Field(default="https://platform-api2.max.ru", description="База API MAX.")

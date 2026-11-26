@@ -24,6 +24,10 @@ def _digits(x: Any) -> str:
     return re.sub(r"\D", "", str(x or ""))
 
 
+def _rub(v: float) -> str:
+    return f"{v:,.2f}".replace(",", " ").replace(".", ",") + " ₽"
+
+
 def _money(s: str) -> float | None:
     s = re.sub(r"[\s\xa0]", "", s or "").replace(",", ".")
     try:
@@ -85,7 +89,7 @@ def verify(parsed: dict[str, Any], crm_invoice: tuple | None, deal: dict[str, An
             bad.append("этот счёт в CRM уже привязан к другой сделке")
     exp, tot = deal.get("expected_total"), parsed.get("total")
     if exp and tot and abs(exp - tot) > 1:
-        warn.append(f"сумма счёта {tot:,.2f} ₽, а в сделке {exp:,.2f} ₽ (кол-во × цена)".replace(",", " "))
+        warn.append(f"сумма счёта {_rub(tot)}, а в запросе {_rub(exp)}")
     return not bad, bad, warn
 
 
@@ -152,5 +156,5 @@ def verify_upd(parsed: dict[str, Any], deal: dict[str, Any]) -> tuple[bool, list
                    f"а клиент сделки — {deal['client'] or '?'} (ИНН {', '.join(sorted(deal['inns']))})")
     exp, tot = deal.get("expected_total"), parsed.get("total")
     if exp and tot and abs(exp - tot) > 1:
-        warn.append(f"сумма УПД {tot:,.2f} ₽, а в сделке {exp:,.2f} ₽ (часы × цена)".replace(",", " "))
+        warn.append(f"сумма УПД {_rub(tot)}, а в сделке {_rub(exp)} (часы × цена)")
     return not bad, bad, warn

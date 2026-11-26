@@ -236,14 +236,21 @@ def process_new(conn: sqlite3.Connection, mx: Max, client: Any, chat_id: str) ->
     """Новые файлы: скачать, прочитать, сверить со сделкой; годный счёт привязать к сделке в CRM."""
     import subprocess
     from app.invoice_check import parse_invoice_text, verify
-    for mid, deal_id, filename, url, kind in conn.execute(
-            "SELECT file_mid, deal_id, filename, url, kind FROM invoice_files WHERE status = 'new'").fetchall():
+    for mid, deal_id, filename, url, kind, request_id in conn.execute(
+            "SELECT file_mid, deal_id, filename, url, kind, request_id FROM invoice_files WHERE status = 'new'").fetchall():
         try:
             if not url:
                 raise RuntimeError("MAX не дал ссылку на файл")
             blob = httpx.get(url, timeout=60.0, follow_redirects=True).content
             out = subprocess.run(["pdftotext", "-layout", "-", "-"], input=blob, capture_output=True, timeout=60).stdout
             facts = deal_facts(client, deal_id)
+            if kind != "upd" and request_id:   # поля сделки после запроса очищены: сверяем со суммой самого запроса
+                try:
+                    asked = one(conn.execute("SELECT total FROM invoice_requests WHERE id = ?", (request_id,)))
+                except sqlite3.OperationalError:   # колонка появляется при первом запросе счёта после обновления
+                    asked = None
+                if asked and asked[0]:
+                    facts["expected_total"] = float(asked[0])
             if kind == "upd":
                 process_upd(conn, mx, client, chat_id, mid, deal_id, filename, out.decode("utf-8", "replace"), facts)
                 continue

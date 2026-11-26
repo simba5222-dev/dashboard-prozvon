@@ -169,6 +169,12 @@ def connect(db_path: str) -> sqlite3.Connection:
     except sqlite3.OperationalError as e:
         if "duplicate column" not in str(e):
             raise
+    try:
+        conn.execute("ALTER TABLE invoice_requests ADD COLUMN total REAL")   # сумма запроса: по ней потом сверяем присланный счёт
+        conn.commit()
+    except sqlite3.OperationalError as e:
+        if "duplicate column" not in str(e):
+            raise
     return conn
 
 
@@ -254,6 +260,43 @@ def confirm_to_manager(conn: sqlite3.Connection, s: Any, client: Any, deal: dict
         logger.info("подтверждение менеджеру %s по сделке %s отправлено", mgr[0], deal_id)
     except Exception as e:  # noqa: BLE001
         logger.warning("подтверждение менеджеру по сделке %s не отправлено: %s", deal_id, e)
+
+
+CLEAR_FIELDS = {"custom-27801": "Кол-во ед", "custom-27802": "Ед", "custom-30793": "Чем везем",
+                "custom-30796": "Кол-во рейсов", "custom-30795": "Цена рейса"}
+
+
+def _empty(v: Any) -> bool:
+    return v in (None, "", [], [""], [None])
+
+
+def clear_request_fields(client: Any, deal_id: str) -> list[str]:
+    """Очистить поля запроса в сделке. Возвращает названия полей, которые очистить НЕ удалось (пусто — всё чисто).
+
+    Числа очищаются значением null, а списки Synergy иногда принимает только как пустой список: пробуем по очереди
+    null, [] и пустую строку и после каждой попытки перечитываем сделку (верим только прочитанному)."""
+    left = list(CLEAR_FIELDS)
+    for empty in (None, [], ""):
+        try:
+            client.patch(f"deals/{deal_id}", {"data": {"type": "deals", "id": str(deal_id),
+                                                       "attributes": {"customs": {k: empty for k in left}}}})
+        except Exception as e:  # noqa: BLE001
+            logger.info("очистка полей сделки %s значением %r не прошла: %s", deal_id, empty, str(e)[:100])
+        try:
+            customs = ((client.get(f"deals/{deal_id}").get("data") or {}).get("attributes") or {}).get("customs") or {}
+        except Exception as e:  # noqa: BLE001
+            logger.warning("после очистки сделку %s не прочитать: %s", deal_id, e)
+            return [CLEAR_FIELDS[k] for k in left]
+        left = [k for k in left if not _empty(customs.get(k))]
+        if not left:
+            return []
+    return [CLEAR_FIELDS[k] for k in left]
+
+
+def request_is_empty(deal: dict[str, Any]) -> bool:
+    """В сделке нечего запрашивать: нет ни количества единиц, ни доставки (поля уже очищены прошлым запросом или не заполнены)."""
+    cu = (deal.get("attributes") or {}).get("customs") or {}
+    return _empty(cu.get("custom-27801")) and delivery_sum(deal)[0] == 0 and _empty(cu.get("custom-30793"))
 
 
 WEBHOOK_TTL = 180   # замок вебхука старше этого считаем брошенным (процесс упал)
@@ -386,6 +429,21 @@ def _handle_locked(deal_id: str, s: Any, conn: sqlite3.Connection) -> None:
         if s.invoice_max_send and s.max_token and s.invoice_chat_id:
             send_max(s.max_token, s.max_api, s.invoice_chat_id, msg)
         return
+    if request_is_empty(deal):
+        # Двойное нажатие после очистки полей — молчим; настоящий пустой запрос (забыли заполнить) — сообщаем в группу.
+        if recent_duplicate(conn, deal_id, minutes=3):
+            logger.info("запрос счёта: сделка %s — поля уже очищены прошлым запросом, повтор пропущен", deal_id)
+            return
+        note = (f"⚠️ Запрос счёта по сделке №{(deal.get('attributes') or {}).get('number') or deal_id} НЕ отправлен: "
+                f"не заполнено «Кол-во ед» (и нет доставки). Менеджер: {', '.join(managers) or 'не указан'}. "
+                "Заполните поля и нажмите кнопку ещё раз.")
+        conn.execute("INSERT INTO invoice_requests (deal_id, created_at, status, text, kind, error) VALUES (?, ?, 'empty', ?, 'invoice', ?)",
+                     (deal_id, datetime.now(timezone.utc).isoformat(), note, note))
+        conn.commit()
+        if s.invoice_max_send and s.max_token and s.invoice_chat_id:
+            send_max(s.max_token, s.max_api, s.invoice_chat_id, note)
+        logger.warning("запрос счёта: сделка %s пустая: %s", deal_id, note)
+        return
     text = build_text(deal, managers, deal_id, company, inn, transports, extra)
     if recent_duplicate(conn, deal_id, text=text):
         logger.info("запрос счёта: сделка %s — такой же запрос уже отправлен за последние %s мин, повтор не шлём", deal_id, DEDUP_MIN)
@@ -395,6 +453,9 @@ def _handle_locked(deal_id: str, s: Any, conn: sqlite3.Connection) -> None:
                        (deal_id, now, text))
     conn.commit()
     row_id = cur.lastrowid
+    main_sum = deal_sum(deal)
+    conn.execute("UPDATE invoice_requests SET total = ? WHERE id = ?", (None if main_sum is None else main_sum + delivery_sum(deal)[2], row_id))
+    conn.commit()
     if not (s.invoice_max_send and s.max_token and s.invoice_chat_id):
         conn.execute("UPDATE invoice_requests SET status='dry' WHERE id=?", (row_id,))
         conn.commit()
@@ -412,3 +473,20 @@ def _handle_locked(deal_id: str, s: Any, conn: sqlite3.Connection) -> None:
     conn.commit()
     if sent_ok:
         confirm_to_manager(conn, s, client, deal, deal_id, company, transports)
+        if getattr(s, "invoice_clear_fields", False):
+            left = clear_request_fields(client, deal_id)
+            if not left:
+                try:
+                    from app import freight_deals
+                    freight_deals.archive(conn, deal_id, row_id)
+                except Exception:  # noqa: BLE001
+                    logger.exception("запрос счёта: сделка %s — рейсы в архив не убраны", deal_id)
+                logger.info("запрос счёта: сделка %s — поля запроса очищены", deal_id)
+            else:
+                warn = (f"⚠️ По сделке №{(deal.get('attributes') or {}).get('number') or deal_id} запрос ушёл, но поля не очистились: "
+                        f"{', '.join(left)}. Очистите их вручную перед следующим счётом. Менеджер: {', '.join(managers) or 'не указан'}.")
+                logger.warning(warn)
+                try:
+                    send_max(s.max_token, s.max_api, s.invoice_chat_id, warn)
+                except Exception:  # noqa: BLE001
+                    logger.exception("предупреждение об очистке полей не отправлено")
