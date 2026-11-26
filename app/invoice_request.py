@@ -100,6 +100,15 @@ def build_text(deal: dict[str, Any], managers: list[str], deal_id: str, company:
         qty = str(qty or "")
     unit = customs.get("custom-27802")
     unit = unit[0] if isinstance(unit, list) and unit else (unit or "")
+    main = deal_sum(deal)
+    trips, trip_price, d_sum, d_why = delivery_sum(deal)
+    if main is None:
+        total_lines = ["", "💰 Сумма счёта: не указана (нет количества или «Ставка З»)"]
+    elif trips:
+        total_lines = ["", f"💰 ИТОГО к счёту: {money(main + d_sum)}",
+                       f"   услуга {money(main)} + доставка {money(d_sum)} (рейсов {trips} × {money(trip_price)})"]
+    else:
+        total_lines = ["", f"💰 ИТОГО к счёту: {money(main)}"] + ([f"   ⚠️ доставка не учтена: {d_why}"] if d_why else [])
     lines = [f"🧾 Запрос счёта по сделке №{a.get('number') or deal_id}",
              f"Клиент: {client}",
              "Транспорт: " + ("; ".join(transports) if transports else "не указан"),
@@ -108,9 +117,11 @@ def build_text(deal: dict[str, Any], managers: list[str], deal_id: str, company:
              f"Ц наша: {price}",
              f"Кол-во ед: {qty}",
              f"Ед: {unit}",
+             *([f"Сумма за услугу: {money(main)}"] if main is not None else []),
              DEAL_URL.format(deal_id),
              "Менеджер(ы): " + (", ".join(managers) if managers else "не указан"),
-             *(extra_lines or [])]
+             *(extra_lines or []),
+             *total_lines]
     return "\n".join(lines)
 
 

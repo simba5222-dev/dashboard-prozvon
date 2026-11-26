@@ -9,8 +9,8 @@ def test_format_matches_owner_template():
     t = build_text(DEAL, ["Олег Мущенко", "Анна П."], "3643670", "АО \"ГСТ\"", "", ["Экскаватор погрузчик"])
     assert t.splitlines() == [
         "🧾 Запрос счёта по сделке №66877", 'Клиент: АО "ГСТ" ИНН : 7729702280', "Транспорт: Экскаватор погрузчик", "Начало работ: 23.11.2026",
-        "Адрес объекта: СПб, Фрунзенский", "Ц наша: 3375.0", "Кол-во ед: 8", "Ед: Час", "https://app.synergycrm.ru/deals/3643670",
-        "Менеджер(ы): Олег Мущенко, Анна П."]
+        "Адрес объекта: СПб, Фрунзенский", "Ц наша: 3375.0", "Кол-во ед: 8", "Ед: Час", "Сумма за услугу: 27 000 ₽",
+        "https://app.synergycrm.ru/deals/3643670", "Менеджер(ы): Олег Мущенко, Анна П.", "", "💰 ИТОГО к счёту: 27 000 ₽"]
 
 
 def test_missing_parts_do_not_break():
@@ -40,3 +40,29 @@ def test_transport_name_skips_dash_only_fields():
                  "relationships": {"transport-type": {"data": {"id": "35"}}}}
     assert transport_name(only_type, {"35": "МТЗ с щеткой"}) == "МТЗ с щеткой"
 
+
+
+def _with(**cu):
+    import copy
+    d = copy.deepcopy(DEAL)
+    d["attributes"].setdefault("customs", {}).update(cu)
+    return d
+
+
+def test_total_includes_delivery():
+    """Сумма счёта = кол-во ед × Ставка З + рейсы × цена рейса (26.11.2026: в запросе общей суммы не было)."""
+    d = _with(**{"custom-83": 3375.0, "custom-27801": 8, "custom-30793": ["Трал"], "custom-30796": ["2"], "custom-30795": 23000.0})
+    lines = build_text(d, ["Олег Мущенко"], "3643670", "АО \"ГСТ\"", "", ["Экскаватор погрузчик"], ["", "🚚 Доставка (отдельно от основной услуги)"]).splitlines()
+    assert "Сумма за услугу: 27 000 ₽" in lines
+    assert lines[-2:] == ["💰 ИТОГО к счёту: 73 000 ₽", "   услуга 27 000 ₽ + доставка 46 000 ₽ (рейсов 2 × 23 000 ₽)"]
+
+
+def test_total_warns_when_delivery_incomplete():
+    d = _with(**{"custom-30793": ["Трал"], "custom-30796": ["2"]})
+    lines = build_text(d, [], "1").splitlines()
+    assert lines[-2:] == ["💰 ИТОГО к счёту: 27 000 ₽", "   ⚠️ доставка не учтена: не указана цена рейса"]
+
+
+def test_total_when_sum_cannot_be_computed():
+    t = build_text({"attributes": {"description": "", "customs": {}}}, [], "1")
+    assert "Сумма счёта: не указана" in t and "ИТОГО" not in t
