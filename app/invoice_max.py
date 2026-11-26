@@ -81,10 +81,10 @@ class Max:
             raise RuntimeError(f"MAX не вернул токен файла: {data}")
         return str(token)
 
-    def send_file(self, token: str, *, tries: int = 6, **kw: Any) -> dict:
+    def send_file(self, token: str, *, tries: int = 6, extra: list | None = None, **kw: Any) -> dict:
         for i in range(tries):
             try:
-                return self.send(attachments=[{"type": "file", "payload": {"token": token}}], **kw)
+                return self.send(attachments=[{"type": "file", "payload": {"token": token}}, *(extra or [])], **kw)
             except RuntimeError as e:
                 if "not.ready" in str(e) or "not.processed" in str(e) or "attachment" in str(e).lower():
                     time.sleep(2 + i)
@@ -108,12 +108,63 @@ def short(name: str) -> str:
     return " ".join((name or "").split()[:2])
 
 
-def registration_keyboard(conn: sqlite3.Connection) -> list[dict]:
-    rows = conn.execute("SELECT vats_login, display_name FROM managers WHERE active = 1 AND is_demo = 0 "
-                        "ORDER BY display_name").fetchall()
-    buttons = [{"type": "callback", "text": short(n), "payload": f"reg:{lg}"} for lg, n in rows]
-    pairs = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
-    return [{"type": "inline_keyboard", "payload": {"buttons": pairs}}]
+WRONG_REPORT = re.compile(r"(не\s*тот|не\s*тому|неверн|неправильн|не\s*правильн|ошибочн|перепутан|не\s*от\s*той).{0,30}рапорт|"
+                          r"рапорт.{0,30}(не\s*тот|неверн|неправильн|не\s*правильн|ошибочн|перепутан|не\s*от\s*той)", re.I | re.S)
+
+
+def report_keyboard(deal_id: str) -> list[dict]:
+    """Кнопка под запросом УПД: помощник одним нажатием сообщает, что менеджер приложил не тот рапорт."""
+    return [{"type": "inline_keyboard", "payload": {"buttons": [[{"type": "callback", "text": "❌ Рапорт не тот", "payload": f"wrong_report:{deal_id}"}]]}}]
+
+
+def scan_commands(conn: sqlite3.Connection, mx: "Max", chat_id: str, bot_id: int | None) -> list[dict[str, str]]:
+    """Текстовые ответы помощников на запрос УПД вида «не тот рапорт»: команда вернуть сделку на прежний этап. Каждое сообщение один раз."""
+    conn.execute("CREATE TABLE IF NOT EXISTS group_commands (mid TEXT PRIMARY KEY, deal_id TEXT, at TEXT)")
+    found: list[dict[str, str]] = []
+    for m in reversed(mx.call("GET", "/messages", {"chat_id": chat_id, "count": 40}).get("messages") or []):
+        if bot_id and (m.get("sender") or {}).get("user_id") == bot_id:
+            continue
+        link = m.get("link") or {}
+        parent = ((link.get("message") or {}).get("mid")) if link.get("type") == "reply" else None
+        body = m.get("body") or {}
+        mid, text = body.get("mid"), body.get("text") or ""
+        if not (parent and mid and text and WRONG_REPORT.search(text)):
+            continue
+        if one(conn.execute("SELECT 1 FROM group_commands WHERE mid = ?", (mid,))):
+            continue
+        req = one(conn.execute("SELECT deal_id FROM invoice_requests WHERE max_mid = ? AND kind = 'upd'", (parent,)))
+        if not req:
+            continue
+        conn.execute("INSERT INTO group_commands (mid, deal_id, at) VALUES (?, ?, ?)", (mid, req[0], datetime.now(timezone.utc).isoformat()))
+        conn.commit()
+        found.append({"deal_id": str(req[0]), "mid": mid, "who": str((m.get("sender") or {}).get("name") or "помощник"), "text": text.strip()[:200]})
+    return found
+
+
+def contact_keyboard() -> list[dict]:
+    """Кнопка MAX «поделиться номером»: человек сам отправляет свой контакт, выбрать чужую фамилию нельзя."""
+    return [{"type": "inline_keyboard", "payload": {"buttons": [[{"type": "request_contact", "text": "📱 Отправить мой номер"}]]}}]
+
+
+def phone_of_contact(attachment: dict, sender_id: int) -> tuple[str | None, str]:
+    """Номер из вложения-контакта (последние 10 цифр) или (None, причина). Контакт должен быть самого отправителя:
+    пересланная чужая карточка не подходит (в `max_info` — пользователь MAX, которому принадлежит номер)."""
+    pl = attachment.get("payload") or {}
+    info = pl.get("max_info") or {}
+    if str(info.get("user_id") or "") != str(sender_id):
+        return None, "это не ваш контакт: отправьте свой номер кнопкой ниже"
+    digits = re.findall(r"TEL[^:\n]*:([+\d\s()\-]+)", str(pl.get("vcf_info") or "")) or [str(pl.get("phone") or "")]
+    for d in digits:
+        n = re.sub(r"\D", "", d)[-10:]
+        if len(n) == 10:
+            return n, ""
+    return None, "в контакте нет номера телефона"
+
+
+def match_managers(conn: sqlite3.Connection, phone10: str) -> list[tuple[str, str]]:
+    """Активные менеджеры с этим номером в таблице managers."""
+    rows = conn.execute("SELECT vats_login, display_name, phone FROM managers WHERE active = 1 AND is_demo = 0").fetchall()
+    return [(r[0], r[1]) for r in rows if re.sub(r"\D", "", str(r[2] or ""))[-10:] == phone10]
 
 
 def manager_for_user(conn: sqlite3.Connection, synergy_id: str, crm_name: str) -> sqlite3.Row | tuple | None:
@@ -347,7 +398,7 @@ def _fail(conn: sqlite3.Connection, mx: Max, chat_id: str, mid: str, why: str) -
 
 # ───────────── личный чат с ботом: регистрация менеджера ─────────────
 
-def handle_update(conn: sqlite3.Connection, mx: Max, client: Any, chat_id: str, upd: dict) -> None:
+def handle_update(conn: sqlite3.Connection, mx: Max, client: Any, chat_id: str, upd: dict, settings: Any = None) -> None:
     kind = upd.get("update_type")
     if kind == "bot_started":
         uid = (upd.get("user") or {}).get("user_id")
@@ -357,37 +408,60 @@ def handle_update(conn: sqlite3.Connection, mx: Max, client: Any, chat_id: str, 
         m = upd.get("message") or {}
         rec = m.get("recipient") or {}
         sender = m.get("sender") or {}
-        if rec.get("chat_type") == "dialog" and not sender.get("is_bot") and sender.get("user_id"):
-            prompt(conn, mx, int(sender["user_id"]))
+        if rec.get("chat_type") != "dialog" or sender.get("is_bot") or not sender.get("user_id"):
+            return
+        uid = int(sender["user_id"])
+        contact = next((a for a in (m.get("body") or {}).get("attachments") or [] if a.get("type") == "contact"), None)
+        if contact is None:
+            prompt(conn, mx, uid)
+            return
+        phone, why = phone_of_contact(contact, uid)
+        if phone is None:
+            mx.send(user_id=uid, text=f"❌ {why}.", attachments=contact_keyboard())
+            return
+        found = match_managers(conn, phone)
+        if len(found) != 1:
+            mx.send(user_id=uid, text="❌ По этому номеру я не могу однозначно определить сотрудника"
+                    + (" — номер записан у нескольких." if found else " — его нет в списке менеджеров.")
+                    + " Напишите руководителю, он поправит данные.")
+            logger.warning("подключение MAX %s: номер ...%s подошёл %s сотрудникам", uid, phone[-4:], len(found))
+            return
+        login, name = found[0]
+        conn.execute("DELETE FROM manager_max WHERE vats_login = ? OR max_user_id = ?", (login, uid))   # один человек — один аккаунт
+        conn.execute("INSERT INTO manager_max (max_user_id, vats_login, name, at) VALUES (?, ?, ?, ?)",
+                     (uid, login, name, datetime.now(timezone.utc).isoformat()))
+        conn.commit()
+        mx.send(user_id=uid, text=f"✅ Вы подключены как {short(name)}. Счета по вашим сделкам будут приходить сюда.")
+        logger.info("менеджер %s подключил MAX %s по номеру", login, uid)
+        deliver_pending(conn, mx, client, chat_id, only_login=login)
     elif kind == "message_callback":
         cb = upd.get("callback") or {}
         payload = str(cb.get("payload") or "")
-        uid = (cb.get("user") or {}).get("user_id")
-        if payload.startswith("reg:") and uid:
-            login = payload[4:]
-            row = one(conn.execute("SELECT display_name FROM managers WHERE vats_login = ?", (login,)))
-            if row:
-                conn.execute("INSERT OR REPLACE INTO manager_max (max_user_id, vats_login, name, at) VALUES (?, ?, ?, ?)",
-                             (int(uid), login, row[0], datetime.now(timezone.utc).isoformat()))
-                conn.commit()
-                try:
-                    mx.call("POST", "/answers", {"callback_id": cb.get("callback_id")}, {"notification": "Готово"})
-                except Exception:  # noqa: BLE001
-                    logger.exception("не смог подтвердить нажатие кнопки")
-                mx.send(user_id=int(uid), text=f"✅ Вы подключены как {short(row[0])}. "
-                                               f"Счета по вашим сделкам будут приходить сюда.")
-                logger.info("менеджер %s подключил MAX %s", login, uid)
-                deliver_pending(conn, mx, client, chat_id, only_login=login)
+        if payload.startswith("wrong_report:") and settings is not None:
+            from app import period_close
+            who = str((cb.get("user") or {}).get("name") or "помощник")
+            answer = period_close.helper_rejected(conn, settings, client, payload.split(":", 1)[1], who, "помощник нажал «Рапорт не тот»")
+            try:
+                mx.call("POST", "/answers", {"callback_id": cb.get("callback_id")}, {"notification": "Принято"})
+            except Exception:  # noqa: BLE001
+                logger.exception("не смог ответить на нажатие кнопки")
+            mx.send(chat_id=chat_id, text=answer)
+            return
+        if payload.startswith("reg:"):   # старые кнопки со списком фамилий больше не подключают
+            try:
+                mx.call("POST", "/answers", {"callback_id": cb.get("callback_id")},
+                        {"notification": "Подключение теперь по номеру телефона: напишите боту любое слово"})
+            except Exception:  # noqa: BLE001
+                logger.exception("не смог ответить на старую кнопку")
 
 
 def prompt(conn: sqlite3.Connection, mx: Max, uid: int) -> None:
     r = one(conn.execute("SELECT name FROM manager_max WHERE max_user_id = ?", (uid,)))
     if r:
-        mx.send(user_id=uid, text=f"Вы уже подключены как {short(r[0])}. Счета по вашим сделкам приходят сюда. "
-                                  f"Если выбрали не себя, выберите заново:", attachments=registration_keyboard(conn))
+        mx.send(user_id=uid, text=f"✅ Вы уже подключены как {short(r[0])}. Счета по вашим сделкам приходят сюда.")
     else:
-        mx.send(user_id=uid, text="Здравствуйте! Выберите себя в списке, и я буду присылать сюда счета по вашим сделкам.",
-                attachments=registration_keyboard(conn))
+        mx.send(user_id=uid, text="Здравствуйте! Чтобы получать счета по своим сделкам, нажмите кнопку и отправьте свой номер "
+                                  "телефона: я сверю его со списком сотрудников.", attachments=contact_keyboard())
 
 
 def loop(settings: Any, make_client: Any, connect_db: Any) -> None:
@@ -420,7 +494,7 @@ def loop(settings: Any, make_client: Any, connect_db: Any) -> None:
             client = make_client(settings)
             for upd in data.get("updates") or []:
                 try:
-                    handle_update(conn, mx, client, chat_id, upd)
+                    handle_update(conn, mx, client, chat_id, upd, settings)
                 except Exception:  # noqa: BLE001
                     logger.exception("обновление MAX не обработано")
             if data.get("marker") is not None:
@@ -429,6 +503,9 @@ def loop(settings: Any, make_client: Any, connect_db: Any) -> None:
             if time.time() - last_group >= GROUP_POLL_SEC:
                 last_group = time.time()
                 scan_group(conn, mx, chat_id, bot_id)
+                for cmd in scan_commands(conn, mx, chat_id, bot_id):
+                    from app import period_close
+                    mx.send(chat_id=chat_id, reply_mid=cmd["mid"], text=period_close.helper_rejected(conn, settings, client, cmd["deal_id"], cmd["who"], f"помощник написал: «{cmd['text']}»"))
                 process_new(conn, mx, client, chat_id, settings)
                 deliver_pending(conn, mx, client, chat_id)
         except Exception:  # noqa: BLE001

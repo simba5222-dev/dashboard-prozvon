@@ -219,7 +219,12 @@ def claim(conn: sqlite3.Connection, deal_id: str, stage_id: str) -> bool:
         return True
     except sqlite3.IntegrityError:
         conn.rollback()
-        return False
+        # сделку возвращали на прежний этап (нет рапорта / рапорт не тот): повторный перевод на этап — новое событие
+        cur = conn.execute("UPDATE period_closings SET status='processing', created_at=?, steps=NULL, child_deal_id=NULL, child_number=NULL, "
+                           "child_state=NULL, upd_status=NULL, transfer=NULL, note=NULL WHERE deal_id=? AND stage_id=? AND status='reverted'",
+                           (datetime.now(timezone.utc).isoformat(), str(deal_id), str(stage_id)))
+        conn.commit()
+        return cur.rowcount == 1
 
 
 def release_failed(conn: sqlite3.Connection, deal_id: str, stage_id: str, why: str) -> None:
@@ -310,6 +315,8 @@ def process(conn: sqlite3.Connection, s: Any, client: Any, deal_id: str, *, noti
         except Exception:  # noqa: BLE001
             logger.info("период: транспорт сделки %s не прочитан", deal_id)
         docs = client.get(f"deals/{deal_id}/documents").get("data") or []
+        if getattr(s, "period_upd_auto", False) and pick_report(docs) is None:
+            return reject_closing(conn, s, client, deal, deal_id, stage_id, no_report_reason_text(docs), notify, who="система")
         upd = "рапорт найден" if pick_report(docs) else "рапорта в «Документах» нет"
         if getattr(s, "period_upd_auto", False):
             upd = _send_upd(conn, s, deal_id, upd)
@@ -678,6 +685,11 @@ def execute_live(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str, 
             _step_set(conn, deal_id, stage_id, debt=amount)
     if getattr(s, "period_status", False) and not steps.get("status") and kind in ("debt", "surplus", "zero"):
         want = STATUS_DEBT if kind == "debt" else STATUS_PAID
+        try:
+            prev = rel_id(client.get(f"deals/{deal_id}").get("data") or {}, "status")
+        except Exception:  # noqa: BLE001
+            prev = None
+        _step_set(conn, deal_id, stage_id, prev_status=prev)
         ok = set_status(client, deal_id, want)
         done.append(f"сделке поставлен статус «{'ДОЛГ !!!' if kind == 'debt' else 'Оплачено'}»" if ok else "⚠️ статус сделке не поставился")
         if ok:
@@ -686,3 +698,153 @@ def execute_live(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str, 
             if set_status(client, child_id, STATUS_DEBT):
                 done.append("новой сделке тоже поставлен статус «ДОЛГ !!!» (долг перенесён)")
     return done, child_id
+
+
+
+# ───────────── возврат сделки на прежний этап (нет рапорта / рапорт не тот) ─────────────
+
+def no_report_reason_text(docs: list[dict[str, Any]]) -> str:
+    from app.upd_request import no_report_reason
+    return no_report_reason(docs)
+
+
+def unlock_deal(client: Any, s: Any, deal_id: str) -> str:
+    """Снять «запрет редактирования», если известно, чем он включается (поле сделки). Возвращает пояснение для журнала."""
+    field_id = getattr(s, "period_unlock_field", "") or ""
+    if not field_id:
+        return "запрет не снимался (поле запрета не настроено)"
+    value = getattr(s, "period_unlock_value", "") or None
+    client.patch(f"deals/{deal_id}", {"data": {"type": "deals", "id": str(deal_id), "attributes": {"customs": {field_id: value}}}})
+    return f"запрет редактирования снят ({field_id})"
+
+
+def revert_stage(client: Any, s: Any, deal_id: str) -> tuple[bool, str, str]:
+    """Вернуть сделку на прежний этап: снять запрет редактирования, сменить этап, проверить чтением.
+    Возвращает (получилось, название этапа, пояснение). Сбой — не молчок: пояснение попадёт менеджеру и владельцу."""
+    target = str(getattr(s, "period_return_stage", "") or "15770")
+    name = {"15770": "Работаем", "119": "Новый"}.get(target, f"этап {target}")
+    try:
+        note = unlock_deal(client, s, deal_id)
+    except Exception as e:  # noqa: BLE001
+        return False, name, f"не удалось снять запрет редактирования ({str(e)[:100]})"
+    try:
+        client.patch(f"deals/{deal_id}/relationships/stage", {"data": {"type": "deal-stages", "id": target}})
+        now = deal_stage_id(client.get(f"deals/{deal_id}").get("data") or {})
+    except Exception as e:  # noqa: BLE001
+        return False, name, f"этап не сменился ({str(e)[:100]}); {note}. Если сделка защищена от редактирования, снимите запрет вручную"
+    if now != target:
+        return False, name, f"CRM не приняла смену этапа (сейчас этап {now}); {note}. Возможно, сделка защищена от редактирования"
+    return True, name, note
+
+
+def reject_closing(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str, Any], deal_id: str, stage_id: str, reason: str,
+                   notify: Any = None, *, who: str = "система") -> str:
+    """Закрытие не может быть принято (рапорта нет): ничего ещё не делали, поэтому только возвращаем этап и пишем менеджеру."""
+    ok, stage_name, note = revert_stage(client, s, deal_id)
+    number = (deal.get("attributes") or {}).get("number") or deal_id
+    conn.execute("UPDATE period_closings SET status = ?, note = ? WHERE deal_id = ? AND stage_id = ?",
+                 ("reverted" if ok else "failed", f"{who}: {reason}; {note}"[:500], str(deal_id), str(stage_id)))
+    conn.commit()
+    if ok:
+        text = (f"⛔ Сделка №{number} возвращена на этап «{stage_name}»: {reason}.\n"
+                f"Прикрепите рапорт во вкладку «Документы» и снова переведите сделку на «{STAGE_NAMES.get(stage_id, stage_id)}».\n{DEAL_URL.format(deal_id)}")
+    else:
+        text = (f"⛔ По сделке №{number} {reason}, но вернуть этап «{stage_name}» не удалось: {note}.\n"
+                f"Верните этап вручную и прикрепите рапорт.\n{DEAL_URL.format(deal_id)}")
+    _tell_manager(conn, s, client, deal, text)
+    if notify:
+        notify(text)
+    return text
+
+
+def _tell_manager(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str, Any], text: str) -> None:
+    try:
+        from app.invoice_request import send_to_manager
+        send_to_manager(conn, s, client, deal, text)
+    except Exception:  # noqa: BLE001
+        logger.exception("период: сообщение менеджеру")
+
+
+def notify_owner(s: Any, text: str) -> None:
+    """Сообщение владельцу в личку MAX. Сбой отправки закрытие периода не останавливает."""
+    try:
+        import httpx
+        from app.invoice_request import CA_BUNDLE
+        if getattr(s, "max_token", "") and getattr(s, "period_notify_user", ""):
+            httpx.post(f"{s.max_api.rstrip('/')}/messages", params={"user_id": s.period_notify_user}, json={"text": text},
+                       headers={"Authorization": s.max_token}, timeout=20.0, verify=str(CA_BUNDLE) if CA_BUNDLE.exists() else True)
+    except Exception:  # noqa: BLE001
+        logger.exception("период: уведомление владельцу")
+
+
+def undo_closing(conn: sqlite3.Connection, s: Any, client: Any, deal_id: str, stage_id: str) -> list[str]:
+    """Откатить то, что закрытие периода уже сделало: перенос платежей, перенос долга, новую сделку, статус. Только то,
+    что сделано нами (по журналу `steps`); чужие правки не трогаем. Новую сделку с уже внесёнными часами не убираем."""
+    import json
+    from app import payments_ui as pu
+    steps = _step_get(conn, deal_id, stage_id)
+    child = steps.get("child")
+    out: list[str] = []
+    if child and steps.get("surplus"):
+        rows = conn.execute("SELECT id, note FROM pay_allocations WHERE action = 'carry' AND undone = 0 AND deal_id = ? ORDER BY id", (str(child),)).fetchall()
+        moves = [json.loads(r[1]) for r in rows if r[1]]
+        moves = [m for m in moves if str(m.get("from")) == str(deal_id)]
+        _rollback_moves(client, deal_id, moves)
+        conn.execute("UPDATE pay_allocations SET undone = 1 WHERE action = 'carry' AND deal_id = ?", (str(child),))
+        conn.commit()
+        out.append(f"перенос переплаты отменён ({len(moves)} платеж.)")
+    if child and steps.get("debt"):
+        conn.execute("UPDATE deal_adjust SET undone = 1 WHERE (deal_id = ? AND ref_deal = ?) OR (deal_id = ? AND ref_deal = ?)", (str(deal_id), str(child), str(child), str(deal_id)))
+        conn.commit()
+        out.append("перенос долга отменён")
+    for d in ([deal_id, child] if child and (steps.get("surplus") or steps.get("debt")) else []):
+        try:
+            pu._recount_deal(client, d, conn)
+        except Exception:  # noqa: BLE001
+            logger.exception("пересчёт суммы платежей сделки %s после отката", d)
+    if child:
+        cd = client.get(f"deals/{child}").get("data") or {}
+        if num(((cd.get("attributes") or {}).get("customs") or {}).get(F_HOURS)):
+            out.append(f"⚠️ в новой сделке №{steps.get('child_number') or child} уже есть часы: не убираю, разберитесь вручную")
+        else:
+            try:
+                client.patch(f"deals/{child}/relationships/stage", {"data": {"type": "deal-stages", "id": "121"}})     # КОРЗИНА
+                conn.execute("UPDATE period_closings SET child_state = 'discarded' WHERE deal_id = ? AND stage_id = ?", (str(deal_id), str(stage_id)))
+                conn.commit()
+                out.append(f"новая сделка №{steps.get('child_number') or child} убрана в «КОРЗИНА»")
+            except Exception as e:  # noqa: BLE001
+                out.append(f"⚠️ новую сделку №{steps.get('child_number') or child} убрать не удалось ({str(e)[:60]}): уберите вручную")
+    if "status" in steps:
+        prev = steps.get("prev_status") or STATUS_NONE
+        out.append("статус сделки возвращён" if set_status(client, deal_id, prev) else "⚠️ прежний статус не вернулся")
+    return out
+
+
+def helper_rejected(conn: sqlite3.Connection, s: Any, client: Any, deal_id: str, who: str, reason: str) -> str:
+    """Помощник сообщил в группе, что рапорт не тот: откатываем закрытие, возвращаем этап, пишем менеджеру. Возвращает ответ для группы."""
+    row = conn.execute("SELECT stage_id, status FROM period_closings WHERE deal_id = ? AND status IN ('done','shown','processing','failed') "
+                       "ORDER BY created_at DESC LIMIT 1", (str(deal_id),)).fetchone()
+    if not row:
+        return f"Не нашёл закрытие периода по сделке {deal_id}: возможно, оно уже отменено или сделка не закрывалась через систему."
+    stage_id = row[0]
+    deal = client.get(f"deals/{deal_id}").get("data") or {}
+    deal["id"] = str(deal_id)
+    number = (deal.get("attributes") or {}).get("number") or deal_id
+    lines = undo_closing(conn, s, client, deal_id, stage_id)
+    ok, stage_name, note = revert_stage(client, s, deal_id)
+    conn.execute("UPDATE period_closings SET status = ?, note = ? WHERE deal_id = ? AND stage_id = ?",
+                 ("reverted" if ok else "failed", f"{who}: {reason}; откат: {'; '.join(lines)}; {note}"[:500], str(deal_id), stage_id))
+    conn.commit()
+    done = "\n".join(f"• {x}" for x in lines)
+    if ok:
+        manager = (f"⛔ Помощник ({who}) сообщил по сделке №{number}: {reason}.\nСделка возвращена на этап «{stage_name}»."
+                   + (f"\nОтменено:\n{done}" if done else "") +
+                   f"\nПрикрепите правильный рапорт и снова переведите сделку на «{STAGE_NAMES.get(stage_id, stage_id)}».\n{DEAL_URL.format(deal_id)}")
+        group = f"✅ Принято: сделка №{number} возвращена на этап «{stage_name}», менеджер уведомлён." + (f"\nОтменено:\n{done}" if done else "")
+    else:
+        manager = (f"⛔ Помощник ({who}) сообщил по сделке №{number}: {reason}. Вернуть этап «{stage_name}» не удалось: {note}.\n"
+                   + (f"Отменено:\n{done}\n" if done else "") + f"Верните этап вручную.\n{DEAL_URL.format(deal_id)}")
+        group = f"⚠️ Сделка №{number}: этап вернуть не удалось ({note}). Менеджер и владелец уведомлены."
+    _tell_manager(conn, s, client, deal, manager)
+    notify_owner(s, manager)
+    return group

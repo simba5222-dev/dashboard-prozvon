@@ -73,11 +73,13 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(pu, "deal_info", lambda *a, **k: {})
     monkeypatch.setattr(pu, "_client", lambda s: fake)
     monkeypatch.setattr(time, "sleep", lambda s: None)
+    owner_inbox = []
+    monkeypatch.setattr(pc, "notify_owner", lambda s, text: owner_inbox.append(text))
     s = SimpleNamespace(db_path=str(tmp_path / "w.db"), synergy_url="u", synergy_api_token="t", synergy_min_interval_sec=0, synergy_retries=1,
                         invoice_max_send=True, max_token="T", max_api="http://max", invoice_chat_id="-1", invoice_fix_client=False,
                         invoice_freight_create=False, invoice_clear_fields=True, period_close_enabled=True, period_upd_auto=True,
                         period_create_deal=True, period_transfer=True, period_status=True, period_notify_manager=True, period_notify_user="1")
-    return SimpleNamespace(fake=fake, chat=chat, conn=conn, s=s, tmp=tmp_path)
+    return SimpleNamespace(fake=fake, chat=chat, conn=conn, s=s, tmp=tmp_path, owner=owner_inbox)
 
 
 def status_of(w, deal):
@@ -196,6 +198,7 @@ def test_debt_and_surplus_chain_two_periods(world, monkeypatch):
     close_period(w)
     child = w.conn.execute("SELECT child_deal_id FROM period_closings WHERE deal_id='D1'").fetchone()[0]
     w.fake.deals[child]["attributes"]["customs"]["custom-11379"] = 40       # 40 × 3 500 = 140 000, оплачено 290 000
+    w.fake.link("documents", child, {"attributes": {"name": "Рапорт 23-29.11.pdf", "download-link": "http://crm/rapport2", "created-at": "2026-11-29T10:00:00"}})
     set_stage(w, child, STAGE_CLOSED)
     out = pc.process(w.conn, w.s, w.fake, child)
     grand = w.conn.execute("SELECT child_deal_id FROM period_closings WHERE deal_id=?", (child,)).fetchone()[0]
@@ -349,3 +352,147 @@ def test_status_invoiced_does_not_override_debt_or_paid(world, monkeypatch):
     w.fake.deals["D1"]["rel"]["status"] = pc.STATUS_DEBT
     helper_replies_with_invoice(w, monkeypatch)
     assert status_of(w, "D1") == pc.STATUS_DEBT and "уже стоит" in w.chat.group()[-1]["text"].lower()
+
+
+
+# ───────────── нет рапорта / рапорт не тот: возврат этапа ─────────────
+
+def remove_report(w, deal="D1"):
+    w.fake.links["documents"][deal] = []
+
+
+def test_missing_report_returns_deal_and_does_nothing_else(world):
+    w = world
+    allocate_payment(w)
+    w.fake.deals["D1"]["attributes"]["customs"]["custom-11379"] = 60
+    remove_report(w)
+    out, owner = close_period(w)
+    d = w.fake.deals["D1"]
+    assert d["rel"]["stage"] == STAGE_WORK, "сделка вернулась на «Работаем»"
+    assert d["rel"]["status"] == "67", "статус не менялся"
+    assert len(w.fake.deals) == 1 and executed_on(w, "D1") == 500000 and len(w.fake.payments) == 1, "новая сделка и перенос не делались"
+    assert not any("Запрос УПД" in x.get("text", "") for x in w.chat.sent), "помощнику УПД не отправлялся"
+    msg = w.chat.private()[-1]
+    assert msg["user_id"] == 555 and "возвращена на этап «Работаем»" in msg["text"] and "нет файлов" in msg["text"] and "Прикрепите рапорт" in msg["text"]
+    assert owner and "возвращена" in owner[0]
+    assert w.conn.execute("SELECT status FROM period_closings").fetchone()[0] == "reverted"
+
+
+def test_after_attaching_report_the_second_close_goes_through(world):
+    w = world
+    allocate_payment(w)
+    w.fake.deals["D1"]["attributes"]["customs"]["custom-11379"] = 60
+    docs = list(w.fake.links["documents"]["D1"])
+    remove_report(w)
+    close_period(w)
+    w.fake.links["documents"]["D1"] = docs                     # менеджер прикрепил рапорт и снова перевёл сделку
+    out, owner = close_period(w)
+    assert out.startswith("✅ Закрытие периода")
+    assert any("Запрос УПД" in x.get("text", "") for x in w.chat.sent)
+    child = w.conn.execute("SELECT child_deal_id FROM period_closings").fetchone()[0]
+    assert child and executed_on(w, "D1") == 210000 and executed_on(w, child) == 290000
+
+
+def test_locked_deal_is_unlocked_before_return(world):
+    w = world
+    w.s.period_unlock_field, w.s.period_unlock_value = "custom-LOCK", ""
+    w.fake.lock_field = "custom-LOCK"
+    w.fake.deals["D1"]["attributes"]["customs"]["custom-LOCK"] = "Да"
+    remove_report(w)
+    out, owner = close_period(w)
+    d = w.fake.deals["D1"]
+    assert d["rel"]["stage"] == STAGE_WORK and "custom-LOCK" not in d["attributes"]["customs"], "запрет снят, этап возвращён"
+    assert w.conn.execute("SELECT status FROM period_closings").fetchone()[0] == "reverted"
+
+
+def test_locked_deal_without_known_unlock_is_reported_not_silent(world):
+    w = world
+    w.fake.lock_field = "custom-LOCK"
+    w.fake.deals["D1"]["attributes"]["customs"]["custom-LOCK"] = "Да"
+    remove_report(w)
+    out, owner = close_period(w)
+    assert w.fake.deals["D1"]["rel"]["stage"] == STAGE_CLOSED, "CRM не дала сменить этап"
+    assert "вернуть этап «Работаем» не удалось" in out and "вручную" in out
+    assert w.conn.execute("SELECT status FROM period_closings").fetchone()[0] == "failed"
+    assert "вернуть этап" in w.chat.private()[-1]["text"], "менеджер узнал"
+
+
+def _full_close(w):
+    allocate_payment(w)
+    w.fake.deals["D1"]["attributes"]["customs"]["custom-11379"] = 60
+    close_period(w)
+    return w.conn.execute("SELECT child_deal_id FROM period_closings").fetchone()[0]
+
+
+def test_helper_says_wrong_report_everything_is_undone(world):
+    """Помощник заметил не тот рапорт уже после закрытия: платежи, статус и новая сделка откатываются, этап возвращается."""
+    w = world
+    child = _full_close(w)
+    assert executed_on(w, child) == 290000 and status_of(w, "D1") == pc.STATUS_PAID
+    answer = pc.helper_rejected(w.conn, w.s, w.fake, "D1", "Анна П.", "помощник нажал «Рапорт не тот»")
+    assert "Принято" in answer and "возвращена на этап «Работаем»" in answer
+    d = w.fake.deals["D1"]
+    assert d["rel"]["stage"] == STAGE_WORK and d["rel"]["status"] == "67", "этап и прежний статус вернулись"
+    assert executed_on(w, "D1") == 500000 and len(w.fake.payments) == 1, "платёж собран обратно, лишних частей нет"
+    assert w.fake.payments["P1"]["attributes"]["amount"] == 500000 and w.fake.deals[child]["rel"]["stage"] == "121", "новая сделка в КОРЗИНЕ"
+    assert paid_field(w, "D1") == 500000
+    assert w.conn.execute("SELECT status, child_state FROM period_closings").fetchone() == ("reverted", "discarded")
+    msg = [x for x in w.chat.private() if "Помощник (Анна П.)" in x["text"]]
+    assert msg and "Отменено:" in msg[0]["text"] and "Прикрепите правильный рапорт" in msg[0]["text"]
+    assert w.owner and "Помощник (Анна П.)" in w.owner[-1], "владелец тоже уведомлён"
+    assert "Не нашёл закрытие" in pc.helper_rejected(w.conn, w.s, w.fake, "D1", "Анна П.", "повтор")
+
+
+def test_wrong_report_then_correct_report_second_close(world):
+    w = world
+    _full_close(w)
+    pc.helper_rejected(w.conn, w.s, w.fake, "D1", "Анна П.", "рапорт не тот")
+    out, _ = close_period(w)
+    assert out.startswith("✅")
+    child2 = w.conn.execute("SELECT child_deal_id FROM period_closings").fetchone()[0]
+    assert executed_on(w, "D1") == 210000 and executed_on(w, child2) == 290000
+    assert sum(1 for d in w.fake.deals.values() if d["rel"].get("stage") == STAGE_NEW) == 1, "активная новая сделка одна, старая в корзине"
+
+
+def test_wrong_report_undoes_debt_adjustments(world):
+    w = world
+    allocate_payment(w, 150000)
+    w.fake.deals["D1"]["attributes"]["customs"]["custom-11379"] = 60
+    close_period(w)
+    child = w.conn.execute("SELECT child_deal_id FROM period_closings").fetchone()[0]
+    assert paid_field(w, child) == -60000
+    pc.helper_rejected(w.conn, w.s, w.fake, "D1", "Анна П.", "рапорт не тот")
+    assert paid_field(w, "D1") == 150000, "поправка снята: сумма платежей снова настоящая"
+    assert pc.adjustment_sum(w.conn, "D1") == 0 and pc.adjustment_sum(w.conn, child) == 0
+    assert status_of(w, "D1") == "67"
+
+
+def test_new_deal_with_hours_is_not_discarded(world):
+    w = world
+    child = _full_close(w)
+    w.fake.deals[child]["attributes"]["customs"]["custom-11379"] = 5          # менеджер уже внёс часы в продолжение
+    answer = pc.helper_rejected(w.conn, w.s, w.fake, "D1", "Анна П.", "рапорт не тот")
+    assert w.fake.deals[child]["rel"]["stage"] == STAGE_NEW, "сделку с часами не трогаем"
+    msg = [x for x in w.chat.private() if "Помощник (Анна П.)" in x["text"]][0]["text"]
+    assert "уже есть часы" in msg
+
+
+def test_failed_stage_return_after_wrong_report_is_reported(world):
+    w = world
+    _full_close(w)
+    w.fake.lock_field = "custom-LOCK"
+    w.fake.deals["D1"]["attributes"]["customs"]["custom-LOCK"] = "Да"
+    answer = pc.helper_rejected(w.conn, w.s, w.fake, "D1", "Анна П.", "рапорт не тот")
+    assert "этап вернуть не удалось" in answer and w.conn.execute("SELECT status FROM period_closings").fetchone()[0] == "failed"
+
+
+def test_upd_request_has_wrong_report_button(world):
+    w = world
+    allocate_payment(w)
+    w.fake.deals["D1"]["attributes"]["customs"]["custom-11379"] = 60
+    sent_files = []
+    orig = w.chat.send_file
+    w.chat.send_file = lambda token, **kw: (sent_files.append(kw), orig(token, **kw))[1]
+    close_period(w)
+    kb = sent_files[0]["extra"][0]
+    assert kb["type"] == "inline_keyboard" and kb["payload"]["buttons"][0][0]["payload"] == "wrong_report:D1"

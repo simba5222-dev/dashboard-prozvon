@@ -33,6 +33,7 @@ class FakeSynergy:
         self.deleted: list[str] = []
         self._ids = itertools.count(1000)
         self._deal_ids = itertools.count(8000)
+        self.lock_field: str | None = None        # поле «запрет редактирования»: пока оно заполнено, смена этапа даёт 403
         self.companies: dict[str, dict] = {}
         self.users: dict[str, dict] = {}
         self.links: dict[str, dict[str, list]] = {}      # name → {deal_id: [ресурсы]}: performers, transports, orders, deals, documents
@@ -115,6 +116,8 @@ class FakeSynergy:
         self.log.append(("PATCH", path, payload))
         parts = path.strip("/").split("/")
         if parts[0] == "deals" and len(parts) == 4 and parts[2] == "relationships":      # PATCH deals/{id}/relationships/{имя}: тело — ссылка или null
+            if self.lock_field and self.deals[parts[1]]["attributes"].get("customs", {}).get(self.lock_field):
+                raise status_error(403)
             ref = payload["data"]
             self.deals[parts[1]].setdefault("rel", {})[parts[3]] = ref["id"] if isinstance(ref, dict) else None
             return {}

@@ -208,7 +208,8 @@ def _handle_locked(deal_id: str, s: Any, conn: Any) -> None:
         ra = report["attributes"]
         blob = fetch_report(ra["download-link"])
         token = mx.upload_file(ra.get("name") or "рапорт.pdf", blob)
-        sent = mx.send_file(token, chat_id=s.invoice_chat_id, text=text)
+        from app.invoice_max import report_keyboard
+        sent = mx.send_file(token, chat_id=s.invoice_chat_id, text=text, extra=report_keyboard(deal_id))
         mid = str(((sent.get("message") or {}).get("body") or {}).get("mid") or "")
         conn.execute("UPDATE invoice_requests SET status = 'sent', max_mid = ? WHERE id = ?", (mid, row))
         logger.info("запрос УПД: сделка %s отправлена в MAX (%s)", deal_id, mid)

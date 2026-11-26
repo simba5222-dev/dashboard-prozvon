@@ -259,3 +259,43 @@ def test_check_still_works_before_total_column_exists(env):
     env.db.commit()
     env.text = good_invoice(); add_file(env); run(env)
     assert status(env)[0] == "pending"
+
+
+
+# ───────────── команда помощника «не тот рапорт» ─────────────
+
+@pytest.mark.parametrize("text,hit", [
+    ("Менеджер приложил не тот рапорт", True), ("Неверный рапорт, переделайте", True), ("рапорт неправильный", True),
+    ("Не тот рапорт!", True), ("рапорт от другой сделки, перепутан", True), ("ошибочный рапорт", True),
+    ("Спасибо, УПД выставлю", False), ("рапорт получила", False), ("отчёт не тот", False), ("", False)])
+def test_wrong_report_phrases(text, hit):
+    assert bool(im.WRONG_REPORT.search(text)) is hit
+
+
+def test_scan_commands_takes_text_reply_to_upd_request_once(env):
+    env.db.execute("INSERT INTO invoice_requests (deal_id, created_at, status, max_mid, kind) VALUES ('D5','now','sent','REQ-UPD','upd')")
+    env.db.execute("INSERT INTO invoice_requests (deal_id, created_at, status, max_mid, kind) VALUES ('D6','now','sent','REQ-INV','invoice')")
+    env.db.commit()
+    def reply(mid, parent, text, sender=5, name="Анна"):
+        return {"sender": {"user_id": sender, "name": name}, "link": {"type": "reply", "message": {"mid": parent}}, "body": {"mid": mid, "text": text, "attachments": []}}
+    env.mx.history = [reply("c1", "REQ-UPD", "Это не тот рапорт, сделка другая"),
+                      reply("c2", "REQ-UPD", "Принято, делаю УПД"),                  # не команда
+                      reply("c3", "REQ-INV", "не тот рапорт"),                        # ответ на запрос СЧЁТА, не УПД
+                      reply("c4", "СТОРОННЕЕ", "не тот рапорт"),                      # чужое сообщение
+                      reply("c5", "REQ-UPD", "не тот рапорт", sender=99)]            # сам бот
+    cmds = im.scan_commands(env.db, env.mx, "-1", bot_id=99)
+    assert [(c["deal_id"], c["mid"], c["who"]) for c in cmds] == [("D5", "c1", "Анна")]
+    assert im.scan_commands(env.db, env.mx, "-1", bot_id=99) == [], "то же сообщение второй раз не берётся"
+
+
+def test_callback_button_triggers_rejection(env, monkeypatch):
+    calls = []
+    from app import period_close
+    monkeypatch.setattr(period_close, "helper_rejected", lambda conn, s, client, deal_id, who, reason: calls.append((deal_id, who, reason)) or "✅ Принято")
+    upd = {"update_type": "message_callback", "callback": {"callback_id": "cb1", "payload": "wrong_report:3643670", "user": {"name": "Анна П."}}}
+    im.handle_update(env.db, env.mx, env.crm, "-1", upd, settings=object())
+    assert calls == [("3643670", "Анна П.", "помощник нажал «Рапорт не тот»")]
+    assert env.mx.sent[-1]["chat_id"] == "-1" and "Принято" in env.mx.sent[-1]["text"]
+    env.mx.sent.clear()
+    im.handle_update(env.db, env.mx, env.crm, "-1", upd)           # без настроек (старый вызов) — не падает и ничего не делает
+    assert calls and len(calls) == 1
