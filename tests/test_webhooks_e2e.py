@@ -265,3 +265,53 @@ def test_repeated_press_does_not_spam_manager(env):
     connect_manager(env)
     ir._handle_locked("D1", env.s, env.conn); ir._handle_locked("D1", env.s, env.conn)
     assert len(private(env)) == 1
+
+
+# ───────────── доставка входит в сумму ─────────────
+
+def freight_deal(env, kind="Трал", trips="2", price=4500):
+    cu = env.crm.deal["attributes"]["customs"]
+    cu.update({"custom-30793": [kind], "custom-30796": [trips], "custom-30795": price})
+    return env.crm.deal
+
+
+def test_delivery_is_added_to_sum(env):
+    d = freight_deal(env)                       # 4 ед × 9000 = 36 000 + 2 рейса × 4 500 = 9 000
+    text = ir.confirm_text("ООО ТЕХНОСТРОЙ", ["Автокран 25 т"], ir.deal_sum(d), ir.delivery_sum(d))
+    assert text == ("Заявка на оформление счёта для «ООО ТЕХНОСТРОЙ» за «Автокран 25 т» на сумму 45 000 ₽ "
+                    "(техника 36 000 ₽ + доставка 9 000 ₽: рейсов 2 × 4 500 ₽) отправлена.")
+
+
+@pytest.mark.parametrize("trips,price,total", [("1", 4500, "40 500 ₽"), ("4", 4500, "54 000 ₽"), ("3", 1234.5, "39 703,50 ₽")])
+def test_delivery_sum_variants(env, trips, price, total):
+    d = freight_deal(env, trips=trips, price=price)
+    assert f"на сумму {total}" in ir.confirm_text("К", ["Т"], ir.deal_sum(d), ir.delivery_sum(d))
+
+
+def test_no_delivery_means_plain_sum(env):
+    d = env.crm.deal
+    assert ir.delivery_sum(d) == (0, 0.0, 0.0, "")
+    assert ir.confirm_text("К", ["Т"], ir.deal_sum(d), ir.delivery_sum(d)) == "Заявка на оформление счёта для «К» за «Т» на сумму 36 000 ₽ отправлена."
+
+
+def test_delivery_chosen_but_incomplete_is_not_silently_dropped(env):
+    d = env.crm.deal
+    d["attributes"]["customs"].update({"custom-30793": ["Трал"], "custom-30796": ["2"]})       # цены рейса нет
+    text = ir.confirm_text("К", ["Т"], ir.deal_sum(d), ir.delivery_sum(d))
+    assert "на сумму 36 000 ₽" in text and "доставка в сумму не вошла: не указана цена рейса" in text
+
+
+def test_delivery_without_main_sum_still_says_sum_missing(env):
+    d = freight_deal(env)
+    d["attributes"]["customs"].pop("custom-83")
+    assert "сумма не указана" in ir.confirm_text("К", ["Т"], ir.deal_sum(d), ir.delivery_sum(d))
+
+
+def test_manager_receives_sum_with_delivery_end_to_end(env, monkeypatch):
+    connect_manager(env)
+    freight_deal(env)
+    env.s.invoice_freight_create = True
+    monkeypatch.setattr("app.freight_deals.ensure_deals", lambda *a, **k: (["700001", "700002"], ""))
+    monkeypatch.setattr("app.freight_deals.verify_created", lambda *a, **k: (True, []))
+    ir._handle_locked("D1", env.s, env.conn)
+    assert "на сумму 45 000 ₽ (техника 36 000 ₽ + доставка 9 000 ₽" in private(env)[0]["text"]

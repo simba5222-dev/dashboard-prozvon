@@ -200,10 +200,27 @@ def deal_sum(deal: dict[str, Any]) -> float | None:
     return qty * rate
 
 
-def confirm_text(company: str, transports: list[str], total: float | None) -> str:
+def delivery_sum(deal: dict[str, Any]) -> tuple[int, float, float, str]:
+    """(рейсов, цена рейса, сумма доставки, причина). Доставка есть, если менеджер выбрал «чем везем?» и указал рейсы и цену;
+    выбрал, но не дозаполнил — сумма 0 и причина, чтобы менеджеру сказали, что доставка в сумму не вошла."""
+    from app import freight_deals
+    trips, price, _kind, why = freight_deals.freight_plan((deal.get("attributes") or {}).get("customs") or {})
+    if trips:
+        return trips, float(price or 0), trips * float(price or 0), ""
+    return 0, 0.0, 0.0, why
+
+
+def confirm_text(company: str, transports: list[str], total: float | None, delivery: tuple[int, float, float, str] | None = None) -> str:
+    """Сумма = «Кол-во ед × Ставка З» + «Кол-во рейсов × Цена рейса» (решение владельца 26.11.2026)."""
     what = ", ".join(transports) if transports else "транспорт не указан"
-    price = f"на сумму {money(total)}" if total is not None else "(сумма не указана: нет количества или «Ставка З»)"
-    return f"Заявка на оформление счёта для «{company or 'клиент не указан'}» за «{what}» {price} отправлена."
+    trips, price, d_sum, why = delivery or (0, 0.0, 0.0, "")
+    if total is None:
+        price_txt = "(сумма не указана: нет количества или «Ставка З»)"
+    elif trips:
+        price_txt = f"на сумму {money(total + d_sum)} (техника {money(total)} + доставка {money(d_sum)}: рейсов {trips} × {money(price)})"
+    else:
+        price_txt = f"на сумму {money(total)}" + (f" (доставка в сумму не вошла: {why})" if why else "")
+    return f"Заявка на оформление счёта для «{company or 'клиент не указан'}» за «{what}» {price_txt} отправлена."
 
 
 def confirm_to_manager(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str, Any], deal_id: str, company: str,
@@ -222,7 +239,7 @@ def confirm_to_manager(conn: sqlite3.Connection, s: Any, client: Any, deal: dict
         if mid is None:
             logger.info("подтверждение менеджеру по сделке %s: %s не подключил бота MAX", deal_id, mgr[0] if mgr else "менеджер не найден")
             return
-        Max(s.max_token, s.max_api).send(user_id=mid, text=confirm_text(company, transports, deal_sum(deal)))
+        Max(s.max_token, s.max_api).send(user_id=mid, text=confirm_text(company, transports, deal_sum(deal), delivery_sum(deal)))
         logger.info("подтверждение менеджеру %s по сделке %s отправлено", mgr[0], deal_id)
     except Exception as e:  # noqa: BLE001
         logger.warning("подтверждение менеджеру по сделке %s не отправлено: %s", deal_id, e)
