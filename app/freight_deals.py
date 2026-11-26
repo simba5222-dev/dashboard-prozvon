@@ -83,6 +83,20 @@ def _child_id(conn: sqlite3.Connection, parent_id: str, trip: int) -> str:
     return str(r[0]) if r and r[0] else ""
 
 
+def _claim(conn: sqlite3.Connection, parent_id: str, trip: int) -> bool:
+    """Занять рейс атомарно: PRIMARY KEY не даст двум одновременным вебхукам создать две сделки на один рейс.
+    Старую строку «не удалось» (отказ 4xx — безопасно повторить) перед этим убираем."""
+    try:
+        conn.execute("DELETE FROM freight_deals WHERE parent_deal_id = ? AND trip_no = ? AND status = 'failed'", (parent_id, trip))
+        conn.execute("INSERT INTO freight_deals VALUES (?, ?, NULL, NULL, 'creating', NULL, ?)",
+                     (parent_id, trip, datetime.now(timezone.utc).isoformat()))
+        conn.commit()
+        return True
+    except sqlite3.IntegrityError:
+        conn.rollback()
+        return False
+
+
 def ensure_deals(conn: sqlite3.Connection, client: Any, parent: dict[str, Any], parent_id: str, deal_url: str,
                  *, create: bool) -> tuple[list[str], str]:
     """Создать недостающие сделки на перевозку. Возвращает (номера сделок в виде строк для сообщения, пояснение)."""
@@ -116,9 +130,9 @@ def ensure_deals(conn: sqlite3.Connection, client: Any, parent: dict[str, Any], 
         if not create:     # сухой режим ничего не записывает: потом при включении сделки создадутся
             notes.append(f"рейс {trip}: сухой режим, сделка не создана")
             continue
-        conn.execute("INSERT OR REPLACE INTO freight_deals VALUES (?, ?, NULL, NULL, 'creating', NULL, ?)",
-                     (parent_id, trip, datetime.now(timezone.utc).isoformat()))
-        conn.commit()
+        if not _claim(conn, parent_id, trip):
+            notes.append(f"рейс {trip}: сделка уже создаётся другим запросом, подождите минуту и нажмите кнопку ещё раз")
+            continue
         try:
             body = child_payload(parent, parent_id, trip, trips, price or 0, kind, deal_url, rid("company"), rid("contact"),
                                  rid("responsible"), rid("source"))

@@ -195,14 +195,14 @@ def deal_facts(client: Any, deal_id: str) -> dict[str, Any]:
     return {"id": deal_id, "number": a.get("number"), "inns": inns, "client": client_name, "expected_total": expected}
 
 
-def crm_invoices(conn: sqlite3.Connection, client: Any, number: str, date: str) -> tuple | None:
+def crm_invoices(conn: sqlite3.Connection, client: Any, number: str, date: str, buyer_inn: str = "") -> tuple | None:
     from app.invoice_check import find_invoice
     q = "SELECT id, number, issued, payer_inn, deal_id, amount FROM inv_cache WHERE issued = ?"
-    found = find_invoice(conn.execute(q, (date,)).fetchall(), number, date)
+    found = find_invoice(conn.execute(q, (date,)).fetchall(), number, date, buyer_inn)
     if found is None:   # счёт только что выставлен: догружаем свежие из CRM и ищем ещё раз
         from app import payments_ui
         payments_ui.sync_invoices(client, conn)
-        found = find_invoice(conn.execute(q, (date,)).fetchall(), number, date)
+        found = find_invoice(conn.execute(q, (date,)).fetchall(), number, date, buyer_inn)
     return found
 
 
@@ -248,7 +248,7 @@ def process_new(conn: sqlite3.Connection, mx: Max, client: Any, chat_id: str) ->
                 process_upd(conn, mx, client, chat_id, mid, deal_id, filename, out.decode("utf-8", "replace"), facts)
                 continue
             parsed = parse_invoice_text(out.decode("utf-8", "replace"))
-            inv = crm_invoices(conn, client, parsed["number"], parsed["date"]) if parsed["number"] else None
+            inv = crm_invoices(conn, client, parsed["number"], parsed["date"], parsed["buyer_inn"]) if parsed["number"] else None
             ok, bad, warn = verify(parsed, inv, facts)
             if not ok:
                 note = "; ".join(bad)

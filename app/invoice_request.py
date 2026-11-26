@@ -15,6 +15,7 @@ import html
 import logging
 import re
 import sqlite3
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -183,8 +184,32 @@ def send_max(token: str, api: str, chat_id: str, text: str) -> str:
     return str(((data.get("message") or {}).get("body") or {}).get("mid") or "")
 
 
+WEBHOOK_TTL = 180   # замок вебхука старше этого считаем брошенным (процесс упал)
+
+
+def claim_webhook(conn: sqlite3.Connection, kind: str, deal_id: str, ttl: float = WEBHOOK_TTL) -> bool:
+    """Занять обработку вебхука по сделке. CRM иногда зовёт вебхук дважды за секунды: пока первый создаёт сделки на
+    перевозку и пишет помощникам, второй должен уйти, а не создать дубли. Замок в базе: держит и при нескольких процессах."""
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS webhook_busy (kind TEXT NOT NULL, deal_id TEXT NOT NULL, ts REAL NOT NULL, PRIMARY KEY (kind, deal_id))")
+        conn.execute("DELETE FROM webhook_busy WHERE ts < ?", (time.time() - ttl,))
+        conn.execute("INSERT INTO webhook_busy (kind, deal_id, ts) VALUES (?, ?, ?)", (kind, str(deal_id), time.time()))
+        conn.commit()
+        return True
+    except sqlite3.IntegrityError:
+        conn.rollback()
+        return False
+
+
+def release_webhook(conn: sqlite3.Connection, kind: str, deal_id: str) -> None:
+    try:
+        conn.execute("DELETE FROM webhook_busy WHERE kind = ? AND deal_id = ?", (kind, str(deal_id)))
+        conn.commit()
+    except sqlite3.Error:
+        logger.exception("не снял замок вебхука %s %s", kind, deal_id)
+
+
 def handle_webhook_sync(payload: dict) -> None:
-    from app.collector import SynergyClient
     from app.config import get_settings
 
     deal_id = extract_deal_id(payload)
@@ -193,8 +218,20 @@ def handle_webhook_sync(payload: dict) -> None:
         return
     s = get_settings()
     conn = connect(s.db_path)
-    if recent_duplicate(conn, deal_id, minutes=0.5):
-        logger.info("запрос счёта: сделка %s уже запрошена в последние %s мин — повтор не шлём", deal_id, DEDUP_MIN)
+    if not claim_webhook(conn, "invoice", deal_id):
+        logger.info("запрос счёта: сделка %s уже обрабатывается — второй вызов вебхука пропущен", deal_id)
+        return
+    try:
+        _handle_locked(deal_id, s, conn)
+    finally:
+        release_webhook(conn, "invoice", deal_id)
+
+
+def _handle_locked(deal_id: str, s: Any, conn: sqlite3.Connection) -> None:
+    from app.collector import SynergyClient
+
+    if recent_duplicate(conn, deal_id, minutes=5 / 60):   # двойной вебхук подряд; поправил сделку и нажал снова — уже новый запрос
+        logger.info("запрос счёта: сделка %s только что запрошена — повтор не шлём", deal_id)
         return
     client = SynergyClient(base_url=s.synergy_url, token=s.synergy_api_token, timeout_sec=30.0,
                            min_interval_sec=s.synergy_min_interval_sec, retries=s.synergy_retries)

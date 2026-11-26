@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS pay_allocations (
     id INTEGER PRIMARY KEY AUTOINCREMENT, grp TEXT NOT NULL, ts TEXT NOT NULL, user TEXT, action TEXT NOT NULL, payment_id TEXT NOT NULL,
     deal_id TEXT, deal_number INTEGER, amount REAL, orig_amount REAL, new_payment_id TEXT, note TEXT, undone INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS pay_flags (payment_id TEXT PRIMARY KEY, note TEXT, user TEXT, ts TEXT);
+CREATE TABLE IF NOT EXISTS pay_busy (payment_id TEXT PRIMARY KEY, ts REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS inv_cache (
     id TEXT PRIMARY KEY, number TEXT, issued TEXT, amount REAL, balance REAL, status TEXT, payer_id TEXT, payer_name TEXT, payer_inn TEXT,
     deal_id TEXT, deal_number INTEGER, deal_name TEXT, manager TEXT, purpose TEXT, reason TEXT, org TEXT, updated_at TEXT);
@@ -116,6 +117,17 @@ INSERT_PAY = f"INSERT OR REPLACE INTO pay_cache ({PAY_COLS}) VALUES (" + ",".joi
 def _client(settings: Settings) -> SynergyClient:
     return SynergyClient(base_url=settings.synergy_url, token=settings.synergy_api_token, timeout_sec=60.0,
                          min_interval_sec=settings.synergy_min_interval_sec, retries=settings.synergy_retries)
+
+
+def _one(conn, sql: str, args: tuple = ()):
+    """Одна строка с закрытием курсора. Незакрытый после fetchone() курсор держит старый снимок WAL, и первая же запись
+    этого соединения после чужой записи падает «database is locked» навсегда. Фоновый цикл держит одно соединение
+    на всё время работы: так с 25.11 17:58 до перезапуска 26.11 ~4 000 раз упало обновление платежей и счетов."""
+    cur = conn.execute(sql, args)
+    try:
+        return cur.fetchone()
+    finally:
+        cur.close()
 
 
 def _db(settings: Settings):
@@ -146,7 +158,7 @@ def _now() -> str:
 # ───────────────────────── копия платежей ─────────────────────────
 
 def _stages(cl: SynergyClient, conn) -> dict[str, str]:
-    row = conn.execute("SELECT v FROM pay_meta WHERE k='stages'").fetchone()
+    row = _one(conn, "SELECT v FROM pay_meta WHERE k='stages'")
     st = json.loads(row[0]) if row else {}
     if not st:
         for page in (1, 2, 3):
@@ -183,8 +195,8 @@ def _row_from(x: dict, inc: dict, stages: dict) -> tuple:
 def sync_payments(cl: SynergyClient, conn, full: bool = False) -> int:
     """Обновить копию платежей. Обычно — только изменившиеся с прошлого раза (сортировка по updated-at); полная — раз в 6 часов."""
     stages = _stages(cl, conn)
-    mark = conn.execute("SELECT v FROM pay_meta WHERE k='watermark'").fetchone()
-    last_full = conn.execute("SELECT v FROM pay_meta WHERE k='last_full'").fetchone()
+    mark = _one(conn, "SELECT v FROM pay_meta WHERE k='watermark'")
+    last_full = _one(conn, "SELECT v FROM pay_meta WHERE k='last_full'")
     if not mark or not last_full or time.time() - float(last_full[0]) > 6 * 3600:
         full = True
     water = "" if full else mark[0]
@@ -233,7 +245,7 @@ def _refresh_rows(cl: SynergyClient, conn, ids: list[str]) -> None:
 
 
 def maybe_sync(cl: SynergyClient, conn, force: bool = False) -> None:
-    s = conn.execute("SELECT v FROM pay_meta WHERE k='synced'").fetchone()
+    s = _one(conn, "SELECT v FROM pay_meta WHERE k='synced'")
     if not force and s and time.time() - float(s[0]) < STALE_SEC:
         return
     if _lock.acquire(blocking=not s):   # первую копию ждём, остальные обновления не задерживают открытие страницы
@@ -327,8 +339,8 @@ def _apply_managers(conn) -> None:
 
 
 def sync_invoices(cl: SynergyClient, conn, full: bool = False) -> int:
-    mark = conn.execute("SELECT v FROM pay_meta WHERE k='inv_watermark'").fetchone()
-    last_full = conn.execute("SELECT v FROM pay_meta WHERE k='inv_last_full'").fetchone()
+    mark = _one(conn, "SELECT v FROM pay_meta WHERE k='inv_watermark'")
+    last_full = _one(conn, "SELECT v FROM pay_meta WHERE k='inv_last_full'")
     if not mark or not last_full or time.time() - float(last_full[0]) > 6 * 3600:
         full = True
     water = "" if full else mark[0]
@@ -473,7 +485,7 @@ def deal_info(cl: SynergyClient, conn, ids: list[str], max_fetch: int = 40, forc
     """Подробности сделок для списка платежей. Берём из копии `pay_deals`, устаревшие/отсутствующие дочитываем из Synergy."""
     out, now, fetched = {}, time.time(), 0
     for did in ids:
-        row = conn.execute("SELECT data, fetched FROM pay_deals WHERE id=?", (did,)).fetchone()
+        row = _one(conn, "SELECT data, fetched FROM pay_deals WHERE id=?", (did,))
         if row and (only_cached or (not force and now - row["fetched"] < DEAL_TTL)):
             out[did] = json.loads(row["data"])
             continue
@@ -506,19 +518,19 @@ def api_list(request: Request, tab: str = "wait", q: str = "", receiver: str = "
     ensure_background(settings)
     if refresh:
         _bg["wake"].set()   # «обновить сейчас» — фоновый поток проснётся, запрос не ждёт
-    if not conn.execute("SELECT 1 FROM pay_meta WHERE k='synced'").fetchone():
+    if not _one(conn, "SELECT 1 FROM pay_meta WHERE k='synced'"):
         with _lock:   # самый первый запуск: копии ещё нет, ждём её один раз
-            if not conn.execute("SELECT 1 FROM pay_meta WHERE k='synced'").fetchone():
+            if not _one(conn, "SELECT 1 FROM pay_meta WHERE k='synced'"):
                 sync_payments(_client(settings), conn)
     col = {"op_at": "op_at", "amount": "amount", "status": "status", "deal": "deal_number", "payer": "payer_name", "number": "number", "type": "direction", "receiver": "receiver_name"}.get(sort, "op_at")
     flt = _parse_filters(filters)
     w, p = _where(tab, q, receiver, status, since, until, flt)
     rows = conn.execute(f"SELECT * FROM pay_cache WHERE {w} ORDER BY {col} {'DESC' if desc else 'ASC'}, id DESC LIMIT ? OFFSET ?", (*p, min(limit, 200), offset)).fetchall()
-    total = conn.execute(f"SELECT COUNT(*) FROM pay_cache WHERE {w}", p).fetchone()[0]
+    total = _one(conn, f"SELECT COUNT(*) FROM pay_cache WHERE {w}", p)[0]
     counts = {}
     for t in ("wait", "clarify", "done", "other", "all"):
         tw, tp = _where(t, "", "", "", "", "")
-        counts[t] = conn.execute(f"SELECT COUNT(*) FROM pay_cache WHERE {tw}", tp).fetchone()[0]
+        counts[t] = _one(conn, f"SELECT COUNT(*) FROM pay_cache WHERE {tw}", tp)[0]
     flags = {r["payment_id"]: dict(r) for r in conn.execute("SELECT * FROM pay_flags")}
     last = {r["payment_id"]: r["grp"] for r in conn.execute("SELECT payment_id, grp FROM pay_allocations WHERE action='allocate' AND undone=0 ORDER BY id")}
     recv = [r[0] for r in conn.execute("SELECT DISTINCT receiver_name FROM pay_cache WHERE receiver_name IS NOT NULL ORDER BY 1")]
@@ -537,7 +549,7 @@ def api_list(request: Request, tab: str = "wait", q: str = "", receiver: str = "
             d["deal"] = info.get(d["deal_id"]) if d.get("deal_id") else None
     except Exception as exc:   # noqa: BLE001 — без подробностей список всё равно показываем
         logger.warning("подробности сделок не получены: %s", exc)
-    synced = conn.execute("SELECT v FROM pay_meta WHERE k='synced'").fetchone()
+    synced = _one(conn, "SELECT v FROM pay_meta WHERE k='synced'")
     return {"rows": out, "total": total, "counts": counts, "receivers": recv, "synced_ago": int(time.time() - float(synced[0])) if synced else None}
 
 
@@ -614,7 +626,7 @@ def api_candidates(request: Request, pid: str, company: str = ""):
     settings: Settings = request.app.state.settings
     conn = _db(settings)
     cl = _client(settings)
-    row = conn.execute("SELECT * FROM pay_cache WHERE id=?", (pid,)).fetchone()
+    row = _one(conn, "SELECT * FROM pay_cache WHERE id=?", (pid,))
     if not row:
         return JSONResponse({"error": "платёж не найден"}, status_code=404)
     item = _items().get(row["doc1c"] or "") or {}
@@ -737,19 +749,19 @@ def api_inv_list(request: Request, tab: str = "unpaid", q: str = "", sort: str =
     settings: Settings = request.app.state.settings
     conn = _db(settings)
     ensure_background(settings)
-    if not conn.execute("SELECT 1 FROM pay_meta WHERE k='inv_watermark'").fetchone():
+    if not _one(conn, "SELECT 1 FROM pay_meta WHERE k='inv_watermark'"):
         with _lock:   # самый первый запуск: копии счетов ещё нет
-            if not conn.execute("SELECT 1 FROM pay_meta WHERE k='inv_watermark'").fetchone():
+            if not _one(conn, "SELECT 1 FROM pay_meta WHERE k='inv_watermark'"):
                 sync_invoices(_client(settings), conn)
     flt = _parse_filters(filters)
     col = {"issued": "issued", "number": "number", "status": "status", "amount": "amount", "balance": "balance", "payer": "payer_name", "deal": "deal_number", "manager": "manager", "org": "org"}.get(sort, "issued")
     w, p = _inv_where(tab, q, flt)
     rows = conn.execute(f"SELECT * FROM inv_cache WHERE {w} ORDER BY {col} {'DESC' if desc else 'ASC'}, id DESC LIMIT ? OFFSET ?", (*p, min(limit, 200), offset)).fetchall()
-    total = conn.execute(f"SELECT COUNT(*), COALESCE(SUM(amount),0), COALESCE(SUM(balance),0) FROM inv_cache WHERE {w}", p).fetchone()
+    total = _one(conn, f"SELECT COUNT(*), COALESCE(SUM(amount),0), COALESCE(SUM(balance),0) FROM inv_cache WHERE {w}", p)
     counts = {}
     for t in ("unpaid", "paid", "nodeal", "all"):
         tw, tp = _inv_where(t, "", {})
-        counts[t] = conn.execute(f"SELECT COUNT(*) FROM inv_cache WHERE {tw}", tp).fetchone()[0]
+        counts[t] = _one(conn, f"SELECT COUNT(*) FROM inv_cache WHERE {tw}", tp)[0]
     return {"rows": [dict(r) for r in rows], "total": total[0], "sum_amount": total[1], "sum_balance": total[2], "counts": counts}
 
 
@@ -770,7 +782,7 @@ def api_inv_deals(request: Request, iid: str, company: str = ""):
     settings: Settings = request.app.state.settings
     conn = _db(settings)
     cl = _client(settings)
-    row = conn.execute("SELECT * FROM inv_cache WHERE id=?", (iid,)).fetchone()
+    row = _one(conn, "SELECT * FROM inv_cache WHERE id=?", (iid,))
     if not row:
         return JSONResponse({"error": "счёт не найден"}, status_code=404)
     comp_ids = [company] if company else ([row["payer_id"]] if row["payer_id"] else [])
@@ -830,10 +842,58 @@ def api_companies(request: Request, q: str = ""):
 
 # ───────────────────────── разноска ─────────────────────────
 
+BUSY_SEC = 300   # замок старше этого считаем брошенным (процесс упал посреди разноски)
+
+
+class _Busy:
+    """Платёж разносят или отменяют прямо сейчас: второй запрос (двойное нажатие, второй бухгалтер) получает отказ, а не
+    вторую копию частей. Замок в базе, а не в памяти: так он держит и при нескольких процессах."""
+
+    def __init__(self, conn, pid: str) -> None:
+        self.conn, self.pid = conn, str(pid)
+
+    def __enter__(self):
+        try:
+            self.conn.execute("DELETE FROM pay_busy WHERE ts < ?", (time.time() - BUSY_SEC,))
+            self.conn.execute("INSERT INTO pay_busy (payment_id, ts) VALUES (?, ?)", (self.pid, time.time()))
+            self.conn.commit()
+        except Exception:   # noqa: BLE001 — PRIMARY KEY: замок уже взят
+            self.conn.rollback()   # иначе открытая транзакция держит базу и вешает первый запрос
+            raise _UserError("Этот платёж сейчас разносят или отменяют другим запросом. Подождите минуту и обновите страницу.")
+        return self
+
+    def __exit__(self, *exc) -> None:
+        try:
+            self.conn.execute("DELETE FROM pay_busy WHERE payment_id = ?", (self.pid,))
+            self.conn.commit()
+        except Exception:   # noqa: BLE001
+            logger.exception("снять замок платежа %s", self.pid)
+
+
 def _recount_deal(cl: SynergyClient, deal_id: str) -> float:
-    """Сумма проведённых приходов сделки -> custom-30778 (то же правило, что у таймера dashboard-deal-payments)."""
+    """Сумма проведённых приходов сделки -> custom-30778 (то же правило, что у таймера dashboard-deal-payments).
+
+    Synergy отдаёт `record-count` — сколько платежей у сделки всего. Получили меньше (список обрезан) — докачиваем
+    страницы; не вышло — НЕ пишем заниженную сумму, а сообщаем: старая цифра лучше неверной (проверено 26.11.2026:
+    на вложенном списке `per_page` не действует, поэтому полагаться на «первую страницу» нельзя)."""
+    rows: list[dict] = []
+    page, expected = 1, None
+    while page <= 20:
+        d = cl.get(f"deals/{deal_id}/invoice-payments", per_page=50, **({"page[number]": page} if page > 1 else {}))
+        got = d.get("data") or []
+        if expected is None:
+            expected = (d.get("meta") or {}).get("record-count")
+        if page > 1:
+            known = {x["id"] for x in rows}
+            got = [x for x in got if x["id"] not in known]
+        rows.extend(got)
+        if not got or expected is None or len(rows) >= int(expected):
+            break
+        page += 1
+    if expected is not None and len(rows) < int(expected):
+        raise RuntimeError(f"у сделки {deal_id} платежей {expected}, получено {len(rows)}: сумму не пишу, чтобы не занизить")
     total = 0.0
-    for p in cl.get(f"deals/{deal_id}/invoice-payments", per_page=50).get("data") or []:
+    for p in rows:
         a = p["attributes"]
         if a.get("direction") == "income" and a.get("status") == "executed":
             total += float(a.get("amount") or 0)
@@ -940,6 +1000,11 @@ def _touch_invoice(cl: SynergyClient, iid: str) -> None:
 
 def _allocate(settings: Settings, pid: str, body: dict) -> dict:
     conn = _db(settings)
+    with _Busy(conn, pid):
+        return _allocate_locked(settings, conn, pid, body)
+
+
+def _allocate_locked(settings: Settings, conn, pid: str, body: dict) -> dict:
     cl = _client(settings)
     user = str(body.get("user") or "").strip()[:60] or "не указано"
     parts = [{"deal_id": str(p["deal_id"]), "amount": round(float(p["amount"]), 2), "number": p.get("number"), "invoice_id": str(p.get("invoice_id") or ""),
@@ -1022,7 +1087,9 @@ def _allocate(settings: Settings, pid: str, body: dict) -> dict:
                 logger.exception("откат: не удалось снять сделку со счёта %s", iid)
         for c in created:   # откат: исходный платёж не тронут, созданные части убираем
             try:
-                _delete(cl, f"invoice-payments/{c}")
+                code = _delete(cl, f"invoice-payments/{c}")
+                if code not in (200, 202, 204, 404):
+                    logger.error("откат: часть %s не удалилась (ответ %s) — удалить вручную", c, code)
             except Exception:   # noqa: BLE001
                 logger.exception("откат: не удалось удалить часть %s", c)
         conn.execute("DELETE FROM pay_allocations WHERE grp=?", (grp,))
@@ -1052,9 +1119,14 @@ def _allocate(settings: Settings, pid: str, body: dict) -> dict:
 
 def _undo(settings: Settings, pid: str, body: dict) -> dict:
     conn = _db(settings)
+    with _Busy(conn, pid):
+        return _undo_locked(settings, conn, pid, body)
+
+
+def _undo_locked(settings: Settings, conn, pid: str, body: dict) -> dict:
     cl = _client(settings)
     user = str(body.get("user") or "").strip()[:60] or "не указано"
-    head = conn.execute("SELECT * FROM pay_allocations WHERE payment_id=? AND action='allocate' AND undone=0 ORDER BY id DESC LIMIT 1", (pid,)).fetchone()
+    head = _one(conn, "SELECT * FROM pay_allocations WHERE payment_id=? AND action='allocate' AND undone=0 ORDER BY id DESC LIMIT 1", (pid,))
     if not head:
         raise _UserError("Для этого платежа нет разноски, сделанной через эту страницу.")
     grp = head["grp"]
@@ -1068,7 +1140,10 @@ def _undo(settings: Settings, pid: str, body: dict) -> dict:
             raise _UserError(f"Часть платежа №{cur['data']['attributes'].get('number')} уже изменена вручную. Отмените вручную в Synergy.")
     deals = {head["deal_id"], *[o["deal_id"] for o in others if o["deal_id"]]}
     for o in others:
-        _delete(cl, f"invoice-payments/{o['new_payment_id']}")
+        code = _delete(cl, f"invoice-payments/{o['new_payment_id']}")
+        if code not in (200, 202, 204, 404):   # 404: часть уже удалили вручную
+            raise _UserError(f"Не удалось удалить часть платежа (Synergy ответила {code}). Исходный платёж не менялся, "
+                             "чтобы деньги не посчитались дважды. Нажмите «Отменить разноску» ещё раз; если повторится — отмените вручную в Synergy.")
     desc = (head["note"] or "")
     inv_ids = {r["invoice_id"] for r in [head, *others] if r["invoice_id"]}
     prel = {"deal": {"data": None}}

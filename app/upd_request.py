@@ -18,8 +18,8 @@ from typing import Any
 import httpx
 
 from app.deal_company_sync import extract_deal_id
-from app.invoice_request import (DEAL_URL, connect, field, person, plain, recent_duplicate,
-                                 transport_name)
+from app.invoice_request import (DEAL_URL, claim_webhook, connect, field, person, plain, recent_duplicate,
+                                 release_webhook, transport_name)
 
 logger = logging.getLogger("upd_request")
 
@@ -65,10 +65,34 @@ def build_text(deal: dict[str, Any], deal_id: str, *, client_name: str, inn: str
     return "\n".join(lines)
 
 
+MAX_REPORT_BYTES = 30 * 1024 * 1024
+
+
+def no_report_reason(docs: list[dict[str, Any]]) -> str:
+    """Почему рапорт не выбран: файлов нет совсем, или файлы есть, но неясно, какой из них рапорт."""
+    files = [d for d in docs if (d.get("attributes") or {}).get("download-link")]
+    if not files:
+        return "во вкладке «Документы» нет файлов"
+    return (f"во вкладке «Документы» {len(files)} файлов, но ни один не назван «рапорт» и выбрать нельзя: "
+            "добавьте слово «рапорт» в название нужного файла или оставьте один файл")
+
+
+def fetch_report(url: str) -> bytes:
+    """Скачать рапорт и убедиться, что это файл, а не страница ошибки: иначе помощнику ушла бы «пустышка»."""
+    r = httpx.get(url, timeout=120.0, follow_redirects=True)
+    r.raise_for_status()
+    blob = r.content
+    if not blob:
+        raise RuntimeError("CRM отдала пустой файл рапорта")
+    if len(blob) > MAX_REPORT_BYTES:
+        raise RuntimeError(f"файл рапорта слишком большой ({len(blob) // 1024 // 1024} МБ)")
+    if "text/html" in (r.headers.get("content-type") or "").lower() or blob[:15].lstrip().lower().startswith((b"<!doctype", b"<html")):
+        raise RuntimeError("вместо рапорта CRM отдала веб-страницу (ссылка устарела или нужен вход)")
+    return blob
+
+
 def handle_webhook_sync(payload: dict) -> None:
-    from app.collector import SynergyClient
     from app.config import get_settings
-    from app.invoice_max import Max, short
 
     deal_id = extract_deal_id(payload)
     if not deal_id:
@@ -76,6 +100,19 @@ def handle_webhook_sync(payload: dict) -> None:
         return
     s = get_settings()
     conn = connect(s.db_path)
+    if not claim_webhook(conn, "upd", deal_id):
+        logger.info("запрос УПД: сделка %s уже обрабатывается — второй вызов вебхука пропущен", deal_id)
+        return
+    try:
+        _handle_locked(deal_id, s, conn)
+    finally:
+        release_webhook(conn, "upd", deal_id)
+
+
+def _handle_locked(deal_id: str, s: Any, conn: Any) -> None:
+    from app.collector import SynergyClient
+    from app.invoice_max import Max, short
+
     if recent_duplicate(conn, deal_id, "upd"):
         logger.info("запрос УПД: сделка %s уже запрошена недавно — повтор не шлём", deal_id)
         return
@@ -137,7 +174,8 @@ def handle_webhook_sync(payload: dict) -> None:
     text = build_text(deal, deal_id, client_name=client_name, inn=inn, transports=transports, performer=performer,
                       managers=managers)
 
-    report = pick_report(cl.get(f"deals/{deal_id}/documents").get("data") or [])
+    docs = cl.get(f"deals/{deal_id}/documents").get("data") or []
+    report = pick_report(docs)
     now = datetime.now(timezone.utc).isoformat()
     cur = conn.execute("INSERT INTO invoice_requests (deal_id, created_at, status, text, kind) VALUES (?, ?, 'new', ?, 'upd')",
                        (deal_id, now, text))
@@ -146,7 +184,7 @@ def handle_webhook_sync(payload: dict) -> None:
     mx = Max(s.max_token, s.max_api) if (s.invoice_max_send and s.max_token and s.invoice_chat_id) else None
     if report is None:
         note = (f"⚠️ Запрос УПД по сделке №{(deal.get('attributes') or {}).get('number') or deal_id} не отправлен помощнику: "
-                f"во вкладке «Документы» нет рапорта. Загрузите рапорт и нажмите кнопку ещё раз. "
+                f"{no_report_reason(docs)}. Загрузите рапорт и нажмите кнопку ещё раз. "
                 f"Менеджер: {', '.join(managers) or 'не указан'}")
         conn.execute("UPDATE invoice_requests SET status = 'noreport', error = ? WHERE id = ?", (note, row))
         conn.commit()
@@ -161,7 +199,7 @@ def handle_webhook_sync(payload: dict) -> None:
         return
     try:
         ra = report["attributes"]
-        blob = httpx.get(ra["download-link"], timeout=120.0, follow_redirects=True).content
+        blob = fetch_report(ra["download-link"])
         token = mx.upload_file(ra.get("name") or "рапорт.pdf", blob)
         sent = mx.send_file(token, chat_id=s.invoice_chat_id, text=text)
         mid = str(((sent.get("message") or {}).get("body") or {}).get("mid") or "")
