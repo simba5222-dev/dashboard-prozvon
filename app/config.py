@@ -204,6 +204,8 @@ class Settings(BaseSettings):
     period_upd_auto: bool = Field(default=False, description="При закрытии периода сам отправлять помощнику запрос УПД с рапортом.")
     period_create_deal: bool = Field(default=False, description="При закрытии периода создавать новую сделку (не для «Работа завершена»).")
     period_transfer: bool = Field(default=False, description="Переносить остаток в новую сделку: переплату разбиением платежей, долг поправкой.")
+    period_status: bool = Field(default=False, description="Ставить статусы сделок: «ДОЛГ !!!», «Оплачено» при закрытии периода, «Счет выставлен» при привязке счёта.")
+    period_notify_manager: bool = Field(default=True, description="Присылать итог закрытия периода ответственному менеджеру в личку MAX (если подключил бота).")
     period_notify_user: str = Field(default="15348652", description="Кому в личку MAX слать отчёт о закрытии периода (user_id).")
     invoice_chat_id: str = Field(default="", description="Номер группы MAX «Счета менеджеров».")
     max_token: str = Field(default="", description="Токен бота MAX (тот же, что у /home/claude/max).")

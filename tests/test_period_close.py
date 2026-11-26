@@ -170,8 +170,8 @@ def test_finished_with_debt_keeps_debt_on_the_deal(env):
 
 
 def test_unallocated_payments_of_the_client_are_flagged(env):
-    env.conn.executescript("CREATE TABLE pay_cache (id TEXT, amount REAL, direction TEXT, status TEXT, deal_id TEXT, payer_inn TEXT);"
-                           "INSERT INTO pay_cache VALUES ('1', 100000, 'income', 'not_executed', NULL, '7729702280'),"
+    env.conn.executescript("INSERT INTO pay_cache (id, amount, direction, status, deal_id, payer_inn) VALUES "
+                           "('1', 100000, 'income', 'not_executed', NULL, '7729702280'),"
                            "('2', 50000, 'income', 'not_executed', NULL, '7729702280'), ('3', 9999, 'income', 'not_executed', NULL, '7700000000'),"
                            "('4', 7777, 'income', 'executed', 'D5', '7729702280');")
     class WithInn(CRM):

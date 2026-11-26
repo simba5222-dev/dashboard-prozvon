@@ -232,7 +232,7 @@ def process_upd(conn: sqlite3.Connection, mx: Max, client: Any, chat_id: str, mi
     mx.send(chat_id=chat_id, reply_mid=mid, text=text_out)
 
 
-def process_new(conn: sqlite3.Connection, mx: Max, client: Any, chat_id: str) -> None:
+def process_new(conn: sqlite3.Connection, mx: Max, client: Any, chat_id: str, settings: Any = None) -> None:
     """Новые файлы: скачать, прочитать, сверить со сделкой; годный счёт привязать к сделке в CRM."""
     import subprocess
     from app.invoice_check import parse_invoice_text, verify
@@ -274,6 +274,9 @@ def process_new(conn: sqlite3.Connection, mx: Max, client: Any, chat_id: str) ->
                          (inv[0], "; ".join(warn), mid))
             conn.commit()
             text = f"🔗 Счёт {inv[1]} привязан к сделке №{facts['number']} в CRM (покупатель — {parsed['buyer_name']})."
+            if settings is not None and getattr(settings, "period_status", False):
+                from app import period_close
+                text += "\n" + period_close.mark_invoiced(client, deal_id) + "."
             if warn:
                 text += "\n⚠️ " + "; ".join(warn) + ". Проверьте."
             mx.send(chat_id=chat_id, reply_mid=mid, text=text)
@@ -426,7 +429,7 @@ def loop(settings: Any, make_client: Any, connect_db: Any) -> None:
             if time.time() - last_group >= GROUP_POLL_SEC:
                 last_group = time.time()
                 scan_group(conn, mx, chat_id, bot_id)
-                process_new(conn, mx, client, chat_id)
+                process_new(conn, mx, client, chat_id, settings)
                 deliver_pending(conn, mx, client, chat_id)
         except Exception:  # noqa: BLE001
             logger.exception("опрос MAX не удался")

@@ -26,7 +26,19 @@ from app.config import Settings  # noqa: E402
 FIELD = "custom-30778"
 
 
-def sync_all(cl, dirs, stats, apply) -> int:
+def load_adjust(db_path: str) -> dict[str, float]:
+    """Поправки к сумме платежей (перенесённый долг) из базы дашборда; нет базы или таблицы — пусто."""
+    import sqlite3
+    try:
+        c = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        rows = c.execute("SELECT deal_id, SUM(amount) FROM deal_adjust WHERE undone = 0 GROUP BY deal_id").fetchall()
+        c.close()
+        return {str(d): float(a) for d, a in rows}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def sync_all(cl, dirs, stats, apply, adjust=None) -> int:
     """Все платежи одним проходом (include=deal даёт сделку и её поля без отдельных запросов), сумма по каждой сделке.
     Пишем только если число в поле отличается. Сделка, у которой платежи есть, но ни один не проведён, получает 0
     (сумма стала меньше — например, платёж из проведённого сделали непроведённым)."""
@@ -48,9 +60,17 @@ def sync_all(cl, dirs, stats, apply) -> int:
         if len(d["data"]) < 50:
             break
         page += 1
+    adjust = adjust or {}
+    for deal in adjust:                      # у сделки может быть только поправка (новая сделка с перенесённым долгом)
+        if deal not in seen:
+            seen[deal] = 0
+            try:
+                olds[deal] = (cl.get(f"deals/{deal}")["data"]["attributes"].get("customs") or {}).get(FIELD)
+            except Exception:  # noqa: BLE001
+                olds[deal] = None
     changed = 0
     for deal in seen:
-        total = sums.get(deal, 0.0)
+        total = round(sums.get(deal, 0.0) + adjust.get(deal, 0.0), 2)
         old = olds.get(deal)
         if old is not None and abs(float(old) - total) < 0.005:
             continue
@@ -78,7 +98,7 @@ def main() -> int:
                        min_interval_sec=s.synergy_min_interval_sec, retries=s.synergy_retries)
     dirs, stats = set(args.directions.split(",")), set(args.statuses.split(","))
     if args.all:
-        return sync_all(cl, dirs, stats, args.apply)
+        return sync_all(cl, dirs, stats, args.apply, load_adjust(s.db_path))
     if not args.deal:
         ap.error("нужен --deal или --all")
 

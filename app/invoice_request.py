@@ -240,6 +240,21 @@ def confirm_text(company: str, transports: list[str], total: float | None, deliv
     return f"Заявка на оформление счёта для «{company or 'клиент не указан'}» за «{what}» {price_txt} отправлена."
 
 
+def send_to_manager(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str, Any], text: str) -> bool:
+    """Личное сообщение ответственному по сделке менеджеру. Не подключил бота MAX — молча False (бот не может писать первым)."""
+    from app.invoice_max import Max, manager_for_user, max_id_of
+    uid = (((deal.get("relationships") or {}).get("responsible") or {}).get("data") or {}).get("id")
+    if not uid:
+        return False
+    attrs = (client.get(f"users/{uid}").get("data") or {}).get("attributes") or {}
+    mgr = manager_for_user(conn, str(uid), person(attrs))
+    mid = max_id_of(conn, mgr[0]) if mgr else None
+    if mid is None:
+        return False
+    Max(s.max_token, s.max_api).send(user_id=mid, text=text)
+    return True
+
+
 def confirm_to_manager(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str, Any], deal_id: str, company: str,
                        transports: list[str]) -> None:
     """Личное сообщение ответственному менеджеру: его запрос ушёл помощникам. Не получилось (менеджер ещё не подключил

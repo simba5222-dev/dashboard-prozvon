@@ -32,10 +32,24 @@ class FakeSynergy:
         self.fail: Callable[[str, str, Any], None] | None = None   # (операция, путь, тело) → бросает исключение
         self.deleted: list[str] = []
         self._ids = itertools.count(1000)
+        self._deal_ids = itertools.count(8000)
+        self.companies: dict[str, dict] = {}
+        self.users: dict[str, dict] = {}
+        self.links: dict[str, dict[str, list]] = {}      # name → {deal_id: [ресурсы]}: performers, transports, orders, deals, documents
 
     # --- наполнение ----------------------------------------------------------------------------------------------
-    def add_deal(self, did: str, number: int = 1) -> None:
-        self.deals[did] = {"attributes": {"number": number, "customs": {}}}
+    def add_deal(self, did: str, number: int = 1, customs: dict | None = None, rel: dict | None = None, description: str = "") -> None:
+        self.deals[did] = {"attributes": {"number": number, "customs": dict(customs or {}), "description": description}, "rel": dict(rel or {})}
+
+    def link(self, name: str, deal: str, *items: dict) -> None:
+        self.links.setdefault(name, {}).setdefault(deal, []).extend(items)
+
+    def _deal_json(self, did: str) -> dict:
+        d = self.deals[did]
+        types = {"stage": "deal-stages", "status": "deal-statuses", "company": "companies", "contact": "contacts", "responsible": "users",
+                 "source": "sources", "stage-category": "deal-stage-categories", "transport-type": "transport-types", "org-detail": "org-details"}
+        rel = {k: {"data": ({"type": types.get(k, k), "id": v} if v else None)} for k, v in d.get("rel", {}).items()}
+        return {"id": did, "type": "deals", "attributes": {**d["attributes"], "customs": dict(d["attributes"].get("customs") or {})}, "relationships": rel}
 
     def add_payment(self, pid: str, amount: float, *, status: str = "not_executed", direction: str = "income", deal: str | None = None,
                     number: int = 1, description: str = "", invoice: str | None = None) -> None:
@@ -72,6 +86,22 @@ class FakeSynergy:
             inv = self.invoices[parts[1]]
             return {"data": {"id": parts[1], "attributes": dict(inv["attributes"]),
                              "relationships": {"deal": {"data": ({"id": inv["deal"]} if inv["deal"] else None)}}}}
+        if parts[0] == "deals" and len(parts) == 2:
+            if parts[1] not in self.deals:
+                raise status_error(404)
+            return {"data": self._deal_json(parts[1])}
+        if parts[0] == "deals" and len(parts) == 3 and parts[2] == "companies":
+            c = self.deals[parts[1]].get("rel", {}).get("company")
+            return {"data": [{"id": c, "type": "companies", "attributes": self.companies[c]}] if c else []}
+        if parts[0] == "deals" and len(parts) == 3 and parts[2] in ("performers", "transports", "orders", "documents", "deals"):
+            return {"data": list(self.links.get(parts[2], {}).get(parts[1], [])), "included": []}
+        if parts[0] == "companies" and len(parts) == 2:
+            return {"data": {"id": parts[1], "attributes": self.companies[parts[1]]}}
+        if parts[0] == "users" and len(parts) == 2:
+            return {"data": {"id": parts[1], "attributes": self.users[parts[1]]}}
+        if parts[0] == "deal-stages" and len(parts) == 3:
+            ids = [i for i, d in self.deals.items() if d.get("rel", {}).get("stage") == parts[1]]
+            return {"data": [{"id": i} for i in ids], "meta": {"record-count": len(ids)}}
         if parts[0] == "deals" and len(parts) == 3 and parts[2] == "invoice-payments":
             rows = [self._pay_json(i) for i, p in self.payments.items() if p["rel"]["deal"] == parts[1]]
             size = min(int(params.get("per_page", 50)), 50)
@@ -84,6 +114,10 @@ class FakeSynergy:
         self._maybe_fail("PATCH", path, payload)
         self.log.append(("PATCH", path, payload))
         parts = path.strip("/").split("/")
+        if parts[0] == "deals" and len(parts) == 4 and parts[2] == "relationships":      # PATCH deals/{id}/relationships/{имя}: тело — ссылка или null
+            ref = payload["data"]
+            self.deals[parts[1]].setdefault("rel", {})[parts[3]] = ref["id"] if isinstance(ref, dict) else None
+            return {}
         data = payload["data"]
         attrs, rel = data.get("attributes") or {}, data.get("relationships") or {}
         if parts[0] == "invoice-payments":
@@ -123,14 +157,34 @@ class FakeSynergy:
             inv["attributes"].update(attrs)
             return {"data": {"id": parts[1]}}
         if parts[0] == "deals":
-            deal = self.deals.setdefault(parts[1], {"attributes": {"customs": {}}})
-            deal["attributes"].setdefault("customs", {}).update(attrs.get("customs") or {})
+            deal = self.deals.setdefault(parts[1], {"attributes": {"customs": {}}, "rel": {}})
+            for k, v in (attrs.get("customs") or {}).items():
+                if v is None or v == [] or v == "":
+                    deal["attributes"].setdefault("customs", {}).pop(k, None)
+                else:
+                    deal["attributes"].setdefault("customs", {})[k] = v
             return {"data": {"id": parts[1]}}
         raise AssertionError(f"FakeSynergy.patch: путь не поддержан {path}")
+
+    def post(self, path: str, payload: dict) -> dict:
+        """Связи «многие ко многим» (соисполнители, транспорт, заявки, связанные сделки)."""
+        self._maybe_fail("POST", path, payload)
+        self.log.append(("POST", path, payload))
+        parts = path.strip("/").split("/")
+        assert parts[0] == "deals" and len(parts) == 4 and parts[2] == "relationships", path
+        for item in payload["data"]:
+            self.links.setdefault(parts[3], {}).setdefault(parts[1], []).append({"type": item["type"], "id": item["id"], "attributes": {}})
+        return {}
 
     def post_once(self, path: str, payload: dict) -> dict:
         self._maybe_fail("POST", path, payload)
         self.log.append(("POST", path, payload))
+        if path == "deals":
+            did = str(next(self._deal_ids))
+            body = payload["data"]
+            rel = {k: ((v or {}).get("data") or {}).get("id") for k, v in (body.get("relationships") or {}).items()}
+            self.deals[did] = {"attributes": {"number": 70000 + int(did) - 8000, "customs": dict(body["attributes"].get("customs") or {}), "description": ""}, "rel": rel}
+            return {"data": {"id": did, "attributes": {"number": self.deals[did]["attributes"]["number"]}}}
         assert path == "invoice-payments"
         d = payload["data"]
         rel = {k: ((v or {}).get("data") or {}).get("id") for k, v in (d.get("relationships") or {}).items()}

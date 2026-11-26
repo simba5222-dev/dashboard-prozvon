@@ -893,14 +893,18 @@ def deal_payments(cl: SynergyClient, deal_id: str) -> list[dict]:
     return rows
 
 
-def _recount_deal(cl: SynergyClient, deal_id: str) -> float:
-    """Сумма проведённых приходов сделки -> custom-30778 (то же правило, что у таймера dashboard-deal-payments)."""
+def _recount_deal(cl: SynergyClient, deal_id: str, conn=None) -> float:
+    """Сумма проведённых приходов сделки + поправки (перенесённый долг, app/period_close.py) -> custom-30778
+    (то же правило, что у таймера dashboard-deal-payments)."""
     rows = deal_payments(cl, deal_id)
     total = 0.0
     for p in rows:
         a = p["attributes"]
         if a.get("direction") == "income" and a.get("status") == "executed":
             total += float(a.get("amount") or 0)
+    if conn is not None:
+        from app.period_close import adjustment_sum
+        total = round(total + adjustment_sum(conn, deal_id), 2)
     cl.patch(f"deals/{deal_id}", {"data": {"type": "deals", "id": str(deal_id), "attributes": {"customs": {FIELD_PAID: total}}}})
     return total
 
@@ -1110,7 +1114,7 @@ def _allocate_locked(settings: Settings, conn, pid: str, body: dict) -> dict:
     sums = {}
     for p in parts:
         try:
-            sums[p["deal_id"]] = _recount_deal(cl, p["deal_id"])
+            sums[p["deal_id"]] = _recount_deal(cl, p["deal_id"], conn)
         except Exception:   # noqa: BLE001 — таймер досчитает через 10 минут
             logger.exception("пересчёт суммы платежей сделки %s", p["deal_id"])
     deal_info(cl, conn, [p["deal_id"] for p in parts], force=True)
@@ -1172,7 +1176,7 @@ def _undo_locked(settings: Settings, conn, pid: str, body: dict) -> dict:
     conn.commit()
     for d in deals:
         try:
-            _recount_deal(cl, d)
+            _recount_deal(cl, d, conn)
         except Exception:   # noqa: BLE001
             logger.exception("пересчёт после отмены %s", d)
     conn.execute("DELETE FROM pay_cache WHERE id IN (%s)" % ",".join("?" * len(others)), tuple(o["new_payment_id"] for o in others)) if others else None

@@ -30,6 +30,9 @@ STAGE_PERIOD_CLOSED = "173"      # « Период закрыт»: продол�
 STAGE_FINISHED = "6523"          # «Работа завершена»: продолжения нет
 STAGE_NEW = "119"                # «Новая»: этап новой сделки (решение владельца)
 STATUS_DEBT = "4173"             # статус сделки «ДОЛГ !!!»
+STATUS_PAID = "4130"             # «Оплачено»
+STATUS_INVOICED = "4172"         # «Счет выставлен» (владелец переименовал «Частичная оплата», 26.11.2026)
+STATUS_NONE = "67"               # «Без статуса»
 STAGE_NAMES = {STAGE_PERIOD_CLOSED: "Период закрыт", STAGE_FINISHED: "Работа завершена"}
 DEAL_URL = "https://app.synergycrm.ru/deals/{}"
 
@@ -54,12 +57,36 @@ CREATE TABLE IF NOT EXISTS period_closings (
     PRIMARY KEY (deal_id, stage_id)
 );
 CREATE TABLE IF NOT EXISTS period_meta (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS deal_adjust (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    deal_id TEXT NOT NULL,
+    amount REAL NOT NULL,            -- добавляется к «Сумме платежей» сделки (долг: старой +, новой −)
+    reason TEXT, ref_deal TEXT, kind TEXT, created_at TEXT NOT NULL, undone INTEGER DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_deal_adjust ON deal_adjust(deal_id, ref_deal, kind);
 """
 
 
 def connect_db(conn: sqlite3.Connection) -> sqlite3.Connection:
+    from app import payments_ui
     conn.executescript(SCHEMA)
+    conn.executescript(payments_ui.SCHEMA)       # pay_allocations и копии: перенос платежей пишет туда журнал и отмену
+    for col in ("child_state TEXT", "steps TEXT"):
+        try:
+            conn.execute(f"ALTER TABLE period_closings ADD COLUMN {col}")
+        except sqlite3.OperationalError:
+            pass
+    conn.commit()
     return conn
+
+
+def adjustment_sum(conn: sqlite3.Connection, deal_id: str) -> float:
+    """Поправки сделки к «Сумме платежей» (перенесённый долг). Нет таблицы или записей — 0."""
+    try:
+        row = conn.execute("SELECT COALESCE(SUM(amount), 0) FROM deal_adjust WHERE deal_id = ? AND undone = 0", (str(deal_id),)).fetchone()
+        return round(float(row[0]), 2)
+    except sqlite3.Error:
+        return 0.0
 
 
 # ───────────── расчёты (чистые функции) ─────────────
@@ -209,6 +236,20 @@ def rel_id(resource: dict[str, Any], name: str) -> str | None:
     return str(d["id"]) if isinstance(d, dict) and d.get("id") else None
 
 
+def final_text(deal: dict[str, Any], stage_id: str, f: dict[str, Any], client: str, transports: list[str], done: list[str], upd: str) -> str:
+    a = deal.get("attributes") or {}
+    lines = [f"✅ Закрытие периода: сделка №{a.get('number')} переведена на «{STAGE_NAMES.get(stage_id, stage_id)}»",
+             f"Клиент: {client or 'не указан'}; транспорт: {', '.join(transports) or 'не указан'}"]
+    if f["sum_z"] is not None:
+        lines += [f"Отработано: {f['hours']:g} ч × {money(f['rate'])} = {money(f['sum_z'])}",
+                  f"Оплачено по сделке: {money(f['paid'])}; остаток {money(f['balance'])}"]
+    lines.append("Сделано:" if done else "Ничего не менялось.")
+    lines += [f"• {x}" for x in done]
+    lines.append(f"УПД помощнику: {upd}")
+    lines.append(DEAL_URL.format(deal.get("id") or ""))
+    return "\n".join(lines)
+
+
 def unallocated_payments(conn: sqlite3.Connection, inn: Any) -> tuple[int, float]:
     """Платежи этого клиента (по ИНН плательщика), которые ещё не разнесены по сделкам: из копии страницы разноски."""
     digits = re.sub(r"\D", "", str(inn or ""))
@@ -222,7 +263,7 @@ def unallocated_payments(conn: sqlite3.Connection, inn: Any) -> tuple[int, float
         return 0, 0.0
 
 
-def process(conn: sqlite3.Connection, s: Any, client: Any, deal_id: str, *, notify: Any = None, source: str = "hook") -> str:
+def process(conn: sqlite3.Connection, s: Any, client: Any, deal_id: str, *, notify: Any = None, source: str = "hook", resume: bool = False) -> str:
     """Обработать закрытие периода по сделке. Возвращает итог одной строкой (для журнала и тестов)."""
     from app import payments_ui
     from app.invoice_request import field, plain
@@ -232,9 +273,16 @@ def process(conn: sqlite3.Connection, s: Any, client: Any, deal_id: str, *, noti
     stage_id = deal_stage_id(deal)
     if stage_id not in STAGE_NAMES:
         return f"сделка {deal_id}: этап {stage_id or '—'}, не «Период закрыт» и не «Работа завершена» — пропуск"
-    if not claim(conn, deal_id, stage_id):
+    if resume:    # продолжить остановленное: уже созданная сделка и перенесённое помнятся в `steps`, второй раз не делаются
+        row = conn.execute("SELECT status FROM period_closings WHERE deal_id = ? AND stage_id = ?", (str(deal_id), stage_id)).fetchone()
+        if not row or row[0] != "failed":
+            return f"сделка {deal_id}: продолжать нечего (статус {row[0] if row else 'нет записи'})"
+        conn.execute("UPDATE period_closings SET status = 'processing' WHERE deal_id = ? AND stage_id = ?", (str(deal_id), stage_id))
+        conn.commit()
+    elif not claim(conn, deal_id, stage_id):
         return f"сделка {deal_id}: этот этап уже обработан — повтор пропущен"
-    live = bool(getattr(s, "period_upd_auto", False) or getattr(s, "period_create_deal", False) or getattr(s, "period_transfer", False))
+    live = bool(getattr(s, "period_upd_auto", False) or getattr(s, "period_create_deal", False) or getattr(s, "period_transfer", False)
+                or getattr(s, "period_status", False))
     try:
         deal["id"] = str(deal_id)
         cu = (deal.get("attributes") or {}).get("customs") or {}
@@ -274,8 +322,28 @@ def process(conn: sqlite3.Connection, s: Any, client: Any, deal_id: str, *, noti
         conn.execute("UPDATE period_closings SET status=?, mode=?, hours=?, rate=?, sum_z=?, paid=?, balance=?, note=? WHERE deal_id=? AND stage_id=?",
                      ("shown" if not live else "processing", mode, f["hours"], f["rate"], f["sum_z"], f["paid"], f["balance"], f"{source}: {kind} {amount}", str(deal_id), stage_id))
         conn.commit()
+        if live:
+            done: list[str] = []
+            try:
+                if moves_err and kind == "surplus" and getattr(s, "period_transfer", False):
+                    raise RuntimeError(f"перенос переплаты невозможен: {moves_err}")
+                done, child_id = execute_live(conn, s, client, deal, deal_id, stage_id, f, kind, amount, payments)
+            except Exception as e:  # noqa: BLE001 — что успели, то записано в `steps`; дальше человек (resume)
+                logger.exception("период: сделка %s, боевые шаги", deal_id)
+                done.append(f"⚠️ ОСТАНОВЛЕНО: {str(e)[:200]}. Уже сделанное выше; остальное проверьте вручную.")
+                release_failed(conn, deal_id, stage_id, str(e))
+            else:
+                conn.execute("UPDATE period_closings SET status='done', transfer=? WHERE deal_id=? AND stage_id=?", ("; ".join(done)[:500], str(deal_id), stage_id))
+                conn.commit()
+            text = final_text(deal, stage_id, f, company, transports, done, upd + ("" if not getattr(s, "period_upd_auto", False) else ""))
         if notify:
             notify(text)
+        if live and getattr(s, "period_notify_manager", True):
+            try:
+                from app.invoice_request import send_to_manager
+                send_to_manager(conn, s, client, deal, text)
+            except Exception:  # noqa: BLE001
+                logger.exception("период: сообщение менеджеру")
         return text
     except Exception as e:  # noqa: BLE001 — не знаем, что успело: не повторяем вслепую, зовём человека
         logger.exception("период: сделка %s не обработана", deal_id)
@@ -374,3 +442,247 @@ def sweep(conn: sqlite3.Connection, s: Any, client: Any, notify: Any = None) -> 
                  (STAGE_FINISHED, (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()))
     conn.commit()
     return f"сторож: на этапе {len(ids)} сделок, новых {len(out)}, ушло с этапа {len(gone)}" + ("; " + " | ".join(out) if out else "")
+
+
+
+# ───────────── боевые шаги ─────────────
+
+def _step_get(conn: sqlite3.Connection, deal_id: str, stage_id: str) -> dict[str, Any]:
+    import json
+    row = conn.execute("SELECT steps FROM period_closings WHERE deal_id = ? AND stage_id = ?", (str(deal_id), str(stage_id))).fetchone()
+    try:
+        return json.loads(row[0]) if row and row[0] else {}
+    except ValueError:
+        return {}
+
+
+def _step_set(conn: sqlite3.Connection, deal_id: str, stage_id: str, **kv: Any) -> None:
+    import json
+    steps = _step_get(conn, deal_id, stage_id)
+    steps.update(kv)
+    conn.execute("UPDATE period_closings SET steps = ? WHERE deal_id = ? AND stage_id = ?", (json.dumps(steps, ensure_ascii=False), str(deal_id), str(stage_id)))
+    conn.commit()
+
+
+def set_status(client: Any, deal_id: str, status_id: str) -> bool:
+    """Статус сделки («ДОЛГ !!!», «Оплачено», «Счет выставлен»). Верим только перечитанному."""
+    try:
+        client.patch(f"deals/{deal_id}/relationships/status", {"data": {"type": "deal-statuses", "id": str(status_id)}})
+        cur = rel_id(client.get(f"deals/{deal_id}").get("data") or {}, "status")
+        return cur == str(status_id)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("статус %s сделке %s не поставлен: %s", status_id, deal_id, e)
+        return False
+
+
+def mark_invoiced(client: Any, deal_id: str) -> str:
+    """Счёт привязан к сделке → статус «Счет выставлен». Чужие статусы не затираем: ставим только поверх «Без статуса»."""
+    try:
+        cur = rel_id(client.get(f"deals/{deal_id}").get("data") or {}, "status")
+    except Exception as e:  # noqa: BLE001
+        return f"Статус не прочитан ({str(e)[:60]})"
+    if cur not in (None, STATUS_NONE):
+        return "Статус сделки уже стоит, не меняю"
+    return "Статус сделки «Счет выставлен» поставлен" if set_status(client, deal_id, STATUS_INVOICED) else "Статус «Счет выставлен» не поставился"
+
+
+def _relink(client: Any, child_id: str, parent: str, name: str, typ: str, notes: list[str]) -> None:
+    """Скопировать связь «многие ко многим» (транспорт, заявка) из прежней сделки в новую; результат проверяем чтением."""
+    try:
+        have = [str(x["id"]) for x in client.get(f"deals/{parent}/{name}").get("data") or []]
+        if not have:
+            return
+        client.post(f"deals/{child_id}/relationships/{name}", {"data": [{"type": typ, "id": i} for i in have]})
+        got = {str(x["id"]) for x in client.get(f"deals/{child_id}/{name}").get("data") or []}
+        if not set(have) <= got:
+            notes.append(f"{name}: привязалось не всё ({len(got & set(have))} из {len(have)}), проверьте")
+    except Exception as e:  # noqa: BLE001
+        notes.append(f"{name}: не привязать ({str(e)[:60]}), добавьте вручную")
+
+
+def create_continuation(conn: sqlite3.Connection, client: Any, parent: dict[str, Any], parent_id: str, stage_id: str) -> tuple[str, str, list[str]]:
+    """Новая сделка вместо закрытого периода. Возвращает (id, номер, замечания). Создание НЕ повторяем вслепую: запись `creating`
+    ставится до отправки; если процесс упал посередине, сделку ищут руками."""
+    row = conn.execute("SELECT child_deal_id, child_number FROM period_closings WHERE deal_id = ? AND stage_id = ?", (str(parent_id), str(stage_id))).fetchone()
+    if row and row[0]:
+        return str(row[0]), str(row[1] or row[0]), ["сделка уже была создана"]
+    cur = conn.execute("UPDATE period_closings SET child_state = 'creating' WHERE deal_id = ? AND stage_id = ? AND (child_state IS NULL OR child_state = 'failed_safe')", (str(parent_id), str(stage_id)))
+    conn.commit()
+    if cur.rowcount != 1:
+        raise RuntimeError("создание новой сделки уже начиналось и не подтверждено: проверьте сделки клиента вручную, второй раз не создаю")
+    rels = {k: rel_id(parent, k) for k in ("company", "contact", "responsible", "source", "stage-category", "transport-type", "org-detail")}
+    body = child_payload(parent, parent_id, {"company": rels["company"], "contact": rels["contact"], "responsible": rels["responsible"],
+                                              "source": rels["source"], "stage_category": rels["stage-category"],
+                                              "transport_type": rels["transport-type"], "org_detail": rels["org-detail"]})
+    try:
+        made = client.post_once("deals", body)["data"]
+    except Exception as e:  # noqa: BLE001
+        # отказ CRM 4xx — сделка точно не создана, повторить безопасно; таймаут/5xx/сеть — могла создаться: вслепую не повторяем
+        code = getattr(getattr(e, "response", None), "status_code", None)
+        state = "failed_safe" if code is not None and 400 <= code < 500 and code != 429 else "failed"
+        conn.execute("UPDATE period_closings SET child_state = ?, note = ? WHERE deal_id = ? AND stage_id = ?", (state, f"создание: {str(e)[:200]}", str(parent_id), str(stage_id)))
+        conn.commit()
+        raise
+    child_id = str(made["id"])
+    number = str((made.get("attributes") or {}).get("number") or child_id)
+    conn.execute("UPDATE period_closings SET child_deal_id = ?, child_number = ?, child_state = 'created' WHERE deal_id = ? AND stage_id = ?",
+                 (child_id, number, str(parent_id), str(stage_id)))
+    conn.commit()
+    notes: list[str] = []
+    back = client.get(f"deals/{child_id}").get("data") or {}
+    bcu = (back.get("attributes") or {}).get("customs") or {}
+    pcu = (parent.get("attributes") or {}).get("customs") or {}
+    if deal_stage_id(back) != STAGE_NEW:
+        notes.append("этап новой сделки не «Новая», проверьте")
+    if num(bcu.get(F_RATE)) != num(pcu.get(F_RATE)) or rel_id(back, "company") != rels["company"]:
+        notes.append("в новой сделке не совпали ставка З или клиент, проверьте")
+    try:
+        for p in client.get(f"deals/{parent_id}/performers").get("data") or []:
+            client.post(f"deals/{child_id}/relationships/performers", {"data": [{"type": p["type"], "id": str(p["id"])}]})
+    except Exception as e:  # noqa: BLE001
+        notes.append(f"соисполнители не перенесены ({str(e)[:60]})")
+    _relink(client, child_id, parent_id, "transports", "transports", notes)
+    _relink(client, child_id, parent_id, "orders", "orders", notes)
+    try:
+        client.post(f"deals/{child_id}/relationships/deals", {"data": [{"type": "deals", "id": str(parent_id)}]})
+    except Exception as e:  # noqa: BLE001
+        notes.append(f"связь с прежней сделкой не поставилась ({str(e)[:60]})")
+    return child_id, number, notes
+
+
+def _payment_rel(client: Any, pid: str, name: str) -> str | None:
+    d = client.get(f"invoice-payments/{pid}", include="invoice").get("data") or {}
+    return rel_id(d, name)
+
+
+def _rollback_moves(client: Any, parent_id: str, done: list[dict[str, Any]]) -> None:
+    from app import payments_ui as pu
+    for m in reversed(done):
+        try:
+            if m["kind"] == "whole":
+                client.patch(f"invoice-payments/{m['id']}", {"data": {"type": "invoice-payments", "id": m["id"],
+                             "relationships": {"deal": {"data": {"type": "deals", "id": str(parent_id)}}}}})
+                if m.get("invoice"):
+                    client.patch(f"invoice-payments/{m['id']}", {"data": {"type": "invoice-payments", "id": m["id"],
+                                 "relationships": {"invoice": {"data": {"type": "invoices", "id": m["invoice"]}}}}})
+            else:
+                pu._delete(client, f"invoice-payments/{m['new']}")
+                client.patch(f"invoice-payments/{m['id']}", {"data": {"type": "invoice-payments", "id": m["id"],
+                             "attributes": {"amount": m["orig_amount"], "description": m["orig_description"]}}})
+        except Exception:  # noqa: BLE001
+            logger.exception("откат переноса: платёж %s не возвращён, проверьте вручную", m.get("id"))
+
+
+def transfer_surplus(conn: sqlite3.Connection, client: Any, parent_id: str, child_id: str, moves: list[dict[str, Any]], user: str = "закрытие периода") -> list[str]:
+    """Переплату — в новую сделку разбиением настоящих платежей (как делали вручную): целый платёж меняет сделку, из большего
+    вырезается часть. Любой сбой откатывает уже перенесённое. Журнал — в pay_allocations (action 'carry')."""
+    import json
+    import uuid
+    from app import payments_ui as pu
+    grp, marker = uuid.uuid4().hex[:12], None
+    marker = f"[перенос остатка {grp}]"
+    done: list[dict[str, Any]] = []
+    out: list[str] = []
+    try:
+        for m in moves:
+            with pu._Busy(conn, m["id"]):
+                a, ids = pu._full_payment(client, m["id"])
+                if str(ids["deal_id"]) != str(parent_id):
+                    raise RuntimeError(f"платёж №{a.get('number')} уже не привязан к закрываемой сделке, перенос остановлен")
+                have = round(float(a["amount"]), 2)
+                invoice = _payment_rel(client, m["id"], "invoice")
+                if m["whole"] and abs(have - m["amount"]) < 0.005:
+                    if invoice:     # сделка платежа должна совпадать со сделкой счёта: сначала отвязываем счёт
+                        client.patch(f"invoice-payments/{m['id']}", {"data": {"type": "invoice-payments", "id": m["id"], "relationships": {"invoice": {"data": None}}}})
+                    client.patch(f"invoice-payments/{m['id']}", {"data": {"type": "invoice-payments", "id": m["id"],
+                                 "attributes": {"description": ((a.get("description") or "") + f" {marker} Перенесён в сделку №{child_id}.").strip()},
+                                 "relationships": {"deal": {"data": {"type": "deals", "id": str(child_id)}}}}})
+                    rec = {"kind": "whole", "id": m["id"], "invoice": invoice}
+                    done.append(rec)
+                    out.append(f"платёж №{a.get('number')} целиком ({pu_money(have)})")
+                else:
+                    base = {"direction": "income", "payment-type": a.get("payment-type") or "non_cash", "purpose": a.get("purpose") or "",
+                            "operation-created-at": a.get("operation-created-at"), "operation-accounted-at": a.get("operation-accounted-at")}
+                    if a.get("customs"):
+                        base["customs"] = {k: v for k, v in a["customs"].items() if v not in (None, "")}
+                    attrs = {**base, "amount": m["amount"], "status": "executed",
+                             "description": f"{marker} Часть платежа №{a.get('number')} на {have:,.2f} ₽, перенесена в сделку №{child_id}.".replace(",", " ")}
+                    new = pu._create_payment(client, attrs, pu._rel(ids, child_id), marker)
+                    rec = {"kind": "part", "id": m["id"], "new": new, "orig_amount": have, "orig_description": a.get("description") or ""}
+                    done.append(rec)
+                    client.patch(f"invoice-payments/{m['id']}", {"data": {"type": "invoice-payments", "id": m["id"],
+                                 "attributes": {"amount": round(have - m["amount"], 2), "description": ((a.get("description") or "") + f" {marker} Часть {m['amount']:,.2f} ₽ перенесена в сделку №{child_id}.".replace(",", " ")).strip()}}})
+                    out.append(f"платёж №{a.get('number')}: {pu_money(m['amount'])} из {pu_money(have)}")
+                conn.execute("INSERT INTO pay_allocations (grp, ts, user, action, payment_id, deal_id, amount, orig_amount, new_payment_id, note, invoice_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                             (grp, datetime.now(timezone.utc).isoformat(), user, "carry", m["id"], str(child_id), m["amount"], have, rec.get("new"),
+                              json.dumps({"from": str(parent_id), **rec}, ensure_ascii=False), rec.get("invoice")))
+                conn.commit()
+                if invoice:
+                    pu._touch_invoice(client, invoice)
+    except Exception:
+        _rollback_moves(client, parent_id, done)
+        conn.execute("DELETE FROM pay_allocations WHERE grp = ?", (grp,))
+        conn.commit()
+        raise
+    return out
+
+
+def pu_money(v: float) -> str:
+    return money(v)
+
+
+def transfer_debt(conn: sqlite3.Connection, client: Any, parent_id: str, child_id: str, amount: float) -> str:
+    """Долг клиента переезжает в новую сделку поправками к «Сумме платежей»: у старой +долг (остаток 0), у новой −долг.
+    Повтор безопасен: уникальный индекс не даст записать поправку дважды."""
+    from app import payments_ui as pu
+    now = datetime.now(timezone.utc).isoformat()
+    conn.execute("INSERT OR IGNORE INTO deal_adjust (deal_id, amount, reason, ref_deal, kind, created_at) VALUES (?, ?, ?, ?, 'debt_out', ?)",
+                 (str(parent_id), amount, f"долг перенесён в сделку {child_id}", str(child_id), now))
+    conn.execute("INSERT OR IGNORE INTO deal_adjust (deal_id, amount, reason, ref_deal, kind, created_at) VALUES (?, ?, ?, ?, 'debt_in', ?)",
+                 (str(child_id), -amount, f"долг из сделки {parent_id}", str(parent_id), now))
+    conn.commit()
+    for d in (parent_id, child_id):
+        try:
+            pu._recount_deal(client, d, conn)
+        except Exception:  # noqa: BLE001 — таймер подхватит через 10 минут, поправка уже записана
+            logger.exception("пересчёт суммы платежей сделки %s после переноса долга", d)
+    return f"долг {money(amount)} перенесён поправкой"
+
+
+def execute_live(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str, Any], deal_id: str, stage_id: str, f: dict[str, Any],
+                 kind: str, amount: float, payments: list[dict]) -> tuple[list[str], str | None]:
+    """Боевые шаги закрытия периода в нужном порядке. Возвращает (что сделано, id новой сделки). Каждый шаг помнит результат
+    (`steps`): повторный запуск не создаёт и не переносит второй раз."""
+    done: list[str] = []
+    steps = _step_get(conn, deal_id, stage_id)
+    child_id = steps.get("child")
+    if stage_id == STAGE_PERIOD_CLOSED and getattr(s, "period_create_deal", False) and not child_id:
+        child_id, number, notes = create_continuation(conn, client, deal, deal_id, stage_id)
+        _step_set(conn, deal_id, stage_id, child=child_id, child_number=number)
+        done.append(f"создана новая сделка №{number} (этап «Новая»)")
+        done += [f"⚠️ {n}" for n in notes]
+    if child_id and getattr(s, "period_transfer", False):
+        if kind == "surplus" and not steps.get("surplus"):
+            moves = plan_split(payments, amount)
+            parts = transfer_surplus(conn, client, deal_id, child_id, moves)
+            for d in (deal_id, child_id):
+                try:
+                    from app import payments_ui as pu
+                    pu._recount_deal(client, d, conn)
+                except Exception:  # noqa: BLE001
+                    logger.exception("пересчёт суммы платежей сделки %s", d)
+            _step_set(conn, deal_id, stage_id, surplus=amount)
+            done.append(f"переплата {money(amount)} перенесена в новую сделку: " + "; ".join(parts))
+        elif kind == "debt" and not steps.get("debt"):
+            done.append(transfer_debt(conn, client, deal_id, child_id, amount))
+            _step_set(conn, deal_id, stage_id, debt=amount)
+    if getattr(s, "period_status", False) and not steps.get("status") and kind in ("debt", "surplus", "zero"):
+        want = STATUS_DEBT if kind == "debt" else STATUS_PAID
+        ok = set_status(client, deal_id, want)
+        done.append(f"сделке поставлен статус «{'ДОЛГ !!!' if kind == 'debt' else 'Оплачено'}»" if ok else "⚠️ статус сделке не поставился")
+        if ok:
+            _step_set(conn, deal_id, stage_id, status=want)
+        if child_id and kind == "debt" and getattr(s, "period_transfer", False):
+            if set_status(client, child_id, STATUS_DEBT):
+                done.append("новой сделке тоже поставлен статус «ДОЛГ !!!» (долг перенесён)")
+    return done, child_id
