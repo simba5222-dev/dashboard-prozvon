@@ -19,11 +19,11 @@ import logging
 import re
 
 import httpx
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from app.payments_ui import (FIELD_DEAL_SUM, FIELD_PAID, FIELD_RATE, TEMPLATES, _client, _company_deals, _create_payment, _db, _delete, _now, _num, _one,
-                             _queue_tail, _run, _UserError, deal_payments)
+from app.payments_ui import (FIELD_DEAL_SUM, FIELD_PAID, FIELD_RATE, TEMPLATES, _cached, _client, _company_deals, _create_payment, _db, _deal_view, _delete, _now, _num, _one,
+                             _queue_tail, _run, _sel, _UserError, deal_payments)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -31,6 +31,12 @@ KINDS = ("Оплата", "Залог", "Дельта", "Возврат зало�
 BINDABLE = ("Оплата", "Залог", "Дельта")
 UNDEFINED = "Не определён"
 FIELD_HOURS_Z = "custom-11379"      # «Часы З»
+FIELD_FORM_Z, FIELD_ORG_Z = "custom-11914", "custom-84"      # «Форма оплаты З» и «Юр лицо З» (списки)
+
+
+def is_cash_deal(form: str | None, org: str | None) -> bool:
+    """Наличная сделка (решение владельца 01.12.2026): менеджер указал форму оплаты «НАЛ» и юр. лицо «ИП» (регистр и пробелы в CRM не важны: там «Нал», «ИП »)."""
+    return (form or "").strip().upper() == "НАЛ" and (org or "").strip().upper() == "ИП"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cash_ops (
@@ -117,22 +123,59 @@ def api_ops(request: Request):
     return {"rows": _rows(conn), "mode": _mode(s), "since": _since(s)}
 
 
+CASH_DEAL_PAGES = 4        # сколько страниц (по 50) свежих наличных сделок читаем: ~200 последних
+
+
+def _recent_cash_deals(cl) -> list[dict]:
+    """Свежие сделки с формой оплаты «Нал» (отбор делает сама CRM: filter[custom-11914]), по 120 секунд из памяти. У наличных сделок почти всегда нет компании,
+    только контакт-частное лицо, поэтому искать их «по компании заказчика» нельзя (проверено 01.12.2026: у 22 из 22 свежих наличных сделок компании нет)."""
+    def load():
+        out: list[dict] = []
+        for page in range(1, CASH_DEAL_PAGES + 1):
+            d = cl.get("deals", per_page=50, sort="-created-at", include="stage,responsible,transport-type,company,contact",
+                       **{"filter[custom-11914]": "Нал", "page[number]": page})
+            inc = {(i["type"], i["id"]): i["attributes"] for i in d.get("included") or []}
+            rows = d.get("data") or []
+            out += [_deal_view(x, inc, set()) for x in rows]
+            if len(rows) < 50:
+                break
+        return out
+    return _cached(("cashdeals",), load, 120)
+
+
+def _haystack(d: dict) -> str:
+    return " ".join(str(d.get(k) or "") for k in ("number", "name", "client", "contact", "phone", "address", "manager", "transport", "stage")).lower()
+
+
 @router.get("/payments/cash/api/deals")
-def api_deals(request: Request, q: str = ""):
-    """Сделки для привязки: ищем компанию по названию или ИНН и берём её последние сделки (только чтение Synergy)."""
+def api_deals(request: Request, q: str = "", show_all: int = Query(0, alias="all"), amount: float = 0):
+    """Сделки для привязки. По умолчанию — только наличные: форма оплаты «НАЛ» и юр. лицо «ИП» (решение владельца 01.12.2026); искать можно по фамилии, телефону,
+    номеру сделки, адресу, технике или не искать вовсе (покажутся последние). Сделки, у которых «Сумма З» (или остаток) равна сумме прихода, идут первыми.
+    all=1 — все сделки компании по названию или ИНН (с пометкой, какие не наличные)."""
     q = q.strip()
-    if len(q) < 3:
-        return {"deals": [], "note": "Введите хотя бы 3 буквы названия или ИНН"}
     cl = _client(request.app.state.settings)
-    key = "filter[inn]" if re.fullmatch(r"\d{10,12}", q) else "filter[name]"
-    comps = cl.get("companies", per_page=5, **{key: q}).get("data") or []
-    deals: list[dict] = []
-    for c in comps[:3]:
-        for d in _company_deals(cl, c["id"], set(), limit=25):
-            d["company_id"] = c["id"]
-            deals.append(d)
-    deals.sort(key=lambda d: d.get("created") or "", reverse=True)
-    return {"deals": deals[:40], "companies": [{"id": c["id"], "name": c["attributes"].get("name")} for c in comps]}
+    if show_all:
+        if len(q) < 3:
+            return {"deals": [], "hidden": 0, "note": "Введите хотя бы 3 буквы названия компании или ИНН"}
+        key = "filter[inn]" if re.fullmatch(r"\d{10,12}", q) else "filter[name]"
+        comps = cl.get("companies", per_page=5, **{key: q}).get("data") or []
+        deals = []
+        for c in comps[:3]:
+            for d in _company_deals(cl, c["id"], set(), limit=25):
+                d["company_id"] = c["id"]
+                d["cash"] = is_cash_deal(d.get("form_z"), d.get("org_z"))
+                deals.append(d)
+        deals.sort(key=lambda d: d.get("created") or "", reverse=True)
+        return {"deals": deals[:40], "hidden": 0, "companies": [{"id": c["id"], "name": c["attributes"].get("name")} for c in comps]}
+    pool = [dict(d) for d in _recent_cash_deals(cl)]
+    cash = [d for d in pool if is_cash_deal(d.get("form_z"), d.get("org_z"))]
+    words = [w for w in re.split(r"\s+", q.lower()) if w]
+    found = [d for d in cash if all(w in _haystack(d) for w in words)] if words else cash
+    for d in found:
+        d["cash"] = True
+        d["amount_match"] = bool(amount) and any(abs(float(v) - amount) < 0.005 for v in (d.get("total"), d.get("left")) if v)
+    found.sort(key=lambda d: (not d["amount_match"], -(int(re.sub(r"\D", "", str(d.get("created") or "0")) or 0))))
+    return {"deals": found[:40], "hidden": len(pool) - len(cash), "scanned": len(pool)}
 
 
 def read_deal(cl, deal_id: str) -> dict:
@@ -147,6 +190,7 @@ def read_deal(cl, deal_id: str) -> dict:
     return {"id": str(x["id"]), "number": a.get("number"), "name": (a.get("name") or "").strip(), "paid": _num(cu.get(FIELD_PAID)) or 0.0,
             "total": _num(cu.get(FIELD_DEAL_SUM)) or 0.0, "hours_z": _num(cu.get(FIELD_HOURS_Z)), "rate_z": _num(cu.get(FIELD_RATE)),
             "company_id": str(comp) if comp else None, "org_id": str(org) if org else None,
+            "form_z": _sel(cu.get(FIELD_FORM_Z)), "org_z": _sel(cu.get(FIELD_ORG_Z)),
             "client": (inc.get(("companies", str(comp))) or {}).get("name") or ""}
 
 
@@ -228,6 +272,12 @@ async def api_bind(request: Request, oid: int):
             raise _UserError("Не выбрана сделка.")
         cl = _client(s)
         deal = read_deal(cl, str(body["deal"]["id"]))
+        forced = ""
+        if not is_cash_deal(deal.get("form_z"), deal.get("org_z")):
+            if not body.get("force"):
+                raise _UserError(f"Сделка №{deal.get('number')} не наличная: форма оплаты «{deal.get('form_z') or 'не указана'}», юр. лицо «{deal.get('org_z') or 'не указано'}». "
+                                 "Наличные привязываются к сделкам с формой оплаты НАЛ и юр. лицом ИП. Если сделка выбрана верно, подтвердите привязку.")
+            forced = f"привязано вручную к сделке не НАЛ/ИП (форма «{deal.get('form_z') or '—'}», юр. лицо «{deal.get('org_z') or '—'}»)"
         plan = plan_payments(op, deal)                    # дельта без часов/ставки отклоняется здесь, до всякой записи
         if conn.execute("UPDATE cash_ops SET status='binding' WHERE id=? AND status='new'", (oid,)).rowcount != 1:   # замок от двойного нажатия
             conn.rollback()
@@ -251,9 +301,9 @@ async def api_bind(request: Request, oid: int):
                          (json.dumps(ids), f"неопределённый ответ CRM ({str(exc)[:120]}): проверьте платежи сделки и нажмите «Отменить привязку»", oid))
             conn.commit()
             raise
-        conn.execute("UPDATE cash_ops SET status='bound', deal_id=?, deal_number=?, deal_name=?, deal_client=?, bound_at=?, bound_by=?, sim=?, pay_ids=?, note=NULL WHERE id=?",
+        conn.execute("UPDATE cash_ops SET status='bound', deal_id=?, deal_number=?, deal_name=?, deal_client=?, bound_at=?, bound_by=?, sim=?, pay_ids=?, note=? WHERE id=?",
                      (deal["id"], str(deal.get("number") or ""), deal["name"], deal.get("client") or "", _now(), (body.get("user") or "не указано")[:60],
-                      json.dumps({"effect": plan["effect"]}, ensure_ascii=False), json.dumps(ids), oid))
+                      json.dumps({"effect": plan["effect"]}, ensure_ascii=False), json.dumps(ids), forced or None, oid))
         conn.commit()
         try:
             _queue_tail(conn, s, "", [deal["id"]], [])    # пересчёт «Суммы платежей» сделки в фоне

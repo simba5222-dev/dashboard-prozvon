@@ -650,6 +650,13 @@ def api_values(request: Request, col: str, tab: str = "wait", q: str = "", recei
 
 # ───────────────────────── подбор сделок ─────────────────────────
 
+def _sel(v) -> str:
+    """Значение поля-списка CRM (приходит списком ['Нал']) → строка без пробелов по краям."""
+    if isinstance(v, (list, tuple)):
+        v = v[0] if v else ""
+    return str(v or "").strip()
+
+
 def _deal_view(x: dict, inc: dict, sums: set[float], keys: set[str] = frozenset()) -> dict:
     a = x["attributes"]
     cu = a.get("customs") or {}
@@ -670,6 +677,8 @@ def _deal_view(x: dict, inc: dict, sums: set[float], keys: set[str] = frozenset(
     client = cname or (f"{pname} (контакт, компания в сделке не указана)" if pname else "")
     return {"id": x["id"], "number": a.get("number"), "client": client, "client_id": co.get("id") or "", "contact": contact.get("as-string") or contact.get("name") or "",
             "transport": (inc.get(("transport-types", tt.get("id"))) or {}).get("name", ""), "rate": _num(cu.get(FIELD_RATE)), "hours_z": _num(cu.get("custom-11379")),
+            "form_z": _sel(cu.get("custom-11914")), "org_z": _sel(cu.get("custom-84")),
+            "phone": str(contact.get("mobile-phone") or contact.get("general-phone") or contact.get("work-phone") or contact.get("other-phone") or ""),
             "address": (cu.get(FIELD_ADDRESS) or "").strip(),
             "start": str(cu.get(FIELD_START) or "")[:10], "end": str(cu.get(FIELD_END) or "")[:10], "name": (a.get("name") or "").strip(), "created": (a.get("created-at") or "")[:10], "stage": stage,
             "manager": " ".join(filter(None, [resp.get("last-name"), (resp.get("first-name") or "")[:1] + "." if resp.get("first-name") else ""])),

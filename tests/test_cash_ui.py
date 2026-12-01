@@ -12,8 +12,9 @@ from app import cash_ui as cu
 from app import pay_rules
 
 DEALS = {
-    "77": {"number": 66923, "name": "Сделка Цитадель", "customs": {"custom-30778": 10000.0, "custom-11983": 82000.0, "custom-11379": 8.0, "custom-83": 2900.0}, "company": "5", "org": "9"},
-    "78": {"number": 66924, "name": "Без часов", "customs": {"custom-30778": 0, "custom-11983": 50000.0}, "company": "5", "org": "9"},
+    "77": {"number": 66923, "name": "Сделка Цитадель", "customs": {"custom-30778": 10000.0, "custom-11983": 82000.0, "custom-11379": 8.0, "custom-83": 2900.0, "custom-11914": ["Нал"], "custom-84": ["ИП "]}, "company": "5", "org": "9"},
+    "78": {"number": 66924, "name": "Без часов", "customs": {"custom-30778": 0, "custom-11983": 50000.0, "custom-11914": ["Нал"], "custom-84": ["ИП "]}, "company": "5", "org": "9"},
+    "79": {"number": 66925, "name": "Безнал СК", "customs": {"custom-30778": 0, "custom-11983": 40000.0, "custom-11379": 4.0, "custom-83": 10000.0, "custom-11914": ["БН с НДС"], "custom-84": ["СК Техноресурс"]}, "company": "5", "org": "9"},
 }
 
 
@@ -239,3 +240,74 @@ def test_skip_unskip_and_single_page(env):
     assert c.get("/payments/cash", headers={"x-forwarded-prefix": "/dashboard"}).status_code == 200
     r = c.get("/payments/cash/bind", headers={"x-forwarded-prefix": "/dashboard"}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/dashboard/payments/cash"
+
+
+def test_cash_deal_rule_ignores_case_and_spaces():
+    assert cu.is_cash_deal("Нал", "ИП ") and cu.is_cash_deal(" НАЛ", "ип") and not cu.is_cash_deal("БН с НДС", "ИП") and not cu.is_cash_deal("Нал", "СК Техноресурс") and not cu.is_cash_deal(None, None)
+
+
+def test_non_cash_deal_refused_without_confirmation_and_logged_with_it(env):
+    c, ops, crm, *_ = env
+    r = c.post(f"/payments/cash/api/{ops[101]['id']}/bind", json={"deal": {"id": "79"}, "user": "П"})
+    assert r.status_code == 400 and "не наличная" in r.json()["error"] and "БН с НДС" in r.json()["error"] and crm.posts == []
+    assert next(o for o in c.get("/payments/cash/api/ops").json()["rows"] if o["id"] == ops[101]["id"])["status"] == "new"
+    r = c.post(f"/payments/cash/api/{ops[101]['id']}/bind", json={"deal": {"id": "79"}, "user": "П", "force": True})
+    assert r.status_code == 200 and len(crm.posts) == 1
+    o = next(o for o in c.get("/payments/cash/api/ops").json()["rows"] if o["id"] == ops[101]["id"])
+    assert "не НАЛ/ИП" in o["note"] and "БН с НДС" in o["note"]
+    assert bind(c, ops[102]["id"]).status_code == 200            # наличная сделка привязывается без подтверждений
+
+
+def _pool():
+    mk = lambda i, num, f, o, **kw: {"id": i, "number": num, "created": f"2026-11-{10 + int(i):02d}", "name": kw.get("name", "Эвакуатор"), "form_z": f, "org_z": o, "client": kw.get("client", "Иванов Иван (контакт, компания в сделке не указана)"),
+                                      "phone": kw.get("phone", ""), "address": kw.get("address", ""), "total": kw.get("total", 11000.0), "left": kw.get("left", 11000.0), "paid": 0, "manager": kw.get("manager", "Быков С.")}
+    return [mk("1", 66910, "Нал", "ИП", phone="+79111234567", total=24750.0, left=24750.0), mk("2", 66911, "Нал", "СК Техноресурс", client="Петров"), mk("3", 66912, "Нал", "ИП ", client="Сидоров Пётр", address="Кудрово, ул. Набережная"),
+            mk("4", 66913, "Нал", "Бастион"), mk("5", 66914, "Нал", "ИП", client="Кузнецов", phone="+79215550000")]
+
+
+def test_deal_search_goes_straight_to_cash_deals_without_company(env, monkeypatch):
+    c, *_ = env
+    monkeypatch.setattr(cu, "_client", lambda s: object())
+    monkeypatch.setattr(cu, "_recent_cash_deals", lambda cl: _pool())
+    d = c.get("/payments/cash/api/deals").json()                                      # без поиска: последние наличные (НАЛ + ИП)
+    assert [x["id"] for x in d["deals"]] == ["5", "3", "1"] and d["hidden"] == 2 and d["scanned"] == 5 and all(x["cash"] for x in d["deals"])
+    assert [x["id"] for x in c.get("/payments/cash/api/deals?q=сидоров").json()["deals"]] == ["3"]                       # по фамилии
+    assert [x["id"] for x in c.get("/payments/cash/api/deals?q=5550000").json()["deals"]] == ["5"]                       # по части телефона
+    assert [x["id"] for x in c.get("/payments/cash/api/deals?q=66910").json()["deals"]] == ["1"]                         # по номеру сделки
+    assert [x["id"] for x in c.get("/payments/cash/api/deals?q=кудрово набережная").json()["deals"]] == ["3"]            # по адресу, несколько слов
+    assert c.get("/payments/cash/api/deals?q=несуществует").json()["deals"] == []
+    d = c.get("/payments/cash/api/deals?amount=24750").json()["deals"]               # сделка с суммой, равной приходу, идёт первой и помечена
+    assert d[0]["id"] == "1" and d[0]["amount_match"] is True and not d[1]["amount_match"]
+
+
+def test_deal_search_all_mode_is_by_company(env, monkeypatch):
+    c, *_ = env
+    assert c.get("/payments/cash/api/deals?all=1&q=ab").json()["deals"] == []
+
+    class Cl:
+        def get(self, path, **kw):
+            assert path == "companies"
+            return {"data": [{"id": "5", "attributes": {"name": "ЦИТАДЕЛЬ"}}]}
+    mk = lambda i, f, o: {"id": i, "created": "2026-11-01", "name": "d" + i, "form_z": f, "org_z": o}
+    monkeypatch.setattr(cu, "_client", lambda s: Cl())
+    monkeypatch.setattr(cu, "_company_deals", lambda cl, cid, sums, limit=25: [mk("1", "Нал", "ИП"), mk("2", "БН", "СК Техноресурс")])
+    d = c.get("/payments/cash/api/deals?all=1&q=цитадель").json()
+    assert {x["id"]: x["cash"] for x in d["deals"]} == {"1": True, "2": False}
+
+
+def test_recent_cash_deals_asks_crm_for_cash_form_only(monkeypatch):
+    from app import payments_ui as pu
+    calls = []
+
+    class Cl:
+        def get(self, path, **kw):
+            calls.append(kw)
+            rows = [{"id": str(i), "attributes": {"number": 100 + i, "name": "Эвакуатор", "created-at": "2026-11-20T10:00:00", "customs": {"custom-11914": ["Нал"], "custom-84": ["ИП "]}},
+                     "relationships": {"contact": {"data": {"type": "contacts", "id": "8"}}}} for i in range(3)]
+            return {"data": rows, "included": [{"type": "contacts", "id": "8", "attributes": {"as-string": "Иванов Иван", "mobile-phone": "+79990001122"}}]}
+    pu._RAW.pop(("cashdeals",), None)
+    res = cu._recent_cash_deals(Cl())
+    assert len(res) == 3 and len(calls) == 1 and calls[0]["filter[custom-11914]"] == "Нал"                 # отбор по форме оплаты делает CRM
+    assert res[0]["client"].startswith("Иванов Иван") and res[0]["phone"] == "+79990001122" and res[0]["form_z"] == "Нал" and res[0]["org_z"] == "ИП"
+    cu._recent_cash_deals(Cl())
+    assert len(calls) == 1                                                                                 # вторая загрузка — из памяти

@@ -41,6 +41,9 @@ table.c tr:nth-child(even) td{background:var(--zebra)}
 .deal{border:1px solid var(--line);border-radius:11px;padding:10px 14px;margin:0 0 8px;cursor:pointer;display:flex;justify-content:space-between;gap:12px}
 .deal:hover{border-color:#9aa6b8}.deal.sel{border-color:var(--ink);background:#f4f6fb}
 .deal .t{font-weight:700}.deal .m{color:var(--ink2);font-size:13px;margin-top:2px}.deal .n{text-align:right;white-space:nowrap}
+.tagc{display:inline-block;padding:1px 8px;border-radius:9px;font-size:12px;font-weight:700;margin-left:6px}.tagc.ok{background:#e3f4e1;color:#1e7b1e}.tagc.no{background:#fff0d6;color:#a35c00}
+.opt{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:0 0 10px;font-size:13px;color:var(--ink2)}
+.warnbox{background:#fff0d6;border:1px solid #f1d49a;color:#7a4b00;border-radius:10px;padding:10px 14px;margin:8px 0 0;font-size:13px}
 .res{background:#f4f9f3;border:1px solid #cfe5cc;border-radius:12px;padding:14px 16px;margin:12px 0 0;font-size:14px;line-height:1.5}
 .foot{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
 </style>
@@ -131,20 +134,31 @@ function openBind(o) {
   CURO = o; SELD = null; CURD = [];
   $("#dlg").innerHTML = `<h2>Привязать ${esc(o.op_type.toLowerCase())} ${rub(o.amount)} к сделке</h2>
     <p class="sub">${esc(o.purpose)} · заказчик «${esc(o.customer)}»</p>
-    <div class="find"><input id="q" value="${esc(o.customer)}" placeholder="Название компании заказчика или ИНН"><button class="btn" id="go">Найти сделки</button></div>
+    <div class="find"><input id="q" value="" placeholder="Фамилия, телефон, № сделки, адрес или техника (можно не вводить: покажутся последние)"><button class="btn" id="go">Найти сделки</button></div>
+    <div class="opt"><label><input type="checkbox" id="all"> Искать по всем сделкам компании (не только НАЛ и ИП): ввести название или ИНН</label><span id="hid"></span></div>
     <div id="dl"><div class="mini">Нажмите «Найти сделки».</div></div><div id="res"></div>
     <div class="foot"><button class="btn" id="cancel">Закрыть</button><button class="btn pr" id="ok" disabled>Привязать</button></div>`;
   $("#ov").classList.add("open");
   $("#cancel").onclick = () => $("#ov").classList.remove("open");
-  $("#go").onclick = find; $("#q").onkeydown = e => { if (e.key === "Enter") find(); };
+  $("#go").onclick = find; $("#all").onchange = () => { if ($("#all").checked && !$("#q").value.trim()) $("#q").value = CURO.customer || ""; find(); }; $("#q").onkeydown = e => { if (e.key === "Enter") find(); };
   $("#ok").onclick = confirmBind; find();
 }
 async function find() {
-  const q = $("#q").value.trim(); $("#dl").innerHTML = '<div class="mini">Ищу…</div>';
-  try { const d = await jget(api("/deals?q=" + encodeURIComponent(q))); CURD = d.deals || [];
-    $("#dl").innerHTML = CURD.length ? CURD.map(dealHtml).join("") : `<div class="mini">${esc(d.note || "Сделок не найдено. Уточните название или введите ИНН.")}</div>`;
-    document.querySelectorAll(".deal").forEach(c => c.onclick = () => { SELD = CURD.find(x => x.id === c.dataset.d); document.querySelectorAll(".deal").forEach(x => x.classList.toggle("sel", x === c)); $("#ok").disabled = false; });
+  const q = $("#q").value.trim(), all = $("#all").checked ? 1 : 0; $("#dl").innerHTML = '<div class="mini">Ищу…</div>'; SELD = null; $("#ok").disabled = true; $("#warn") && $("#warn").remove();
+  try { const d = await jget(api("/deals?q=" + encodeURIComponent(q) + "&all=" + all + "&amount=" + (CURO ? CURO.amount : 0))); CURD = d.deals || [];
+    $("#hid").textContent = all ? "Показаны все сделки компании; не наличные отмечены оранжевым." : `Показаны наличные сделки (форма оплаты НАЛ, юр. лицо ИП) из последних ${d.scanned || 0} сделок с формой «Нал»${d.hidden ? `; скрыто с другим юр. лицом: ${d.hidden}` : ""}.`;
+    $("#dl").innerHTML = CURD.length ? CURD.map(dealHtml).join("") : `<div class="mini">${esc(d.note || "Подходящих наличных сделок (НАЛ, ИП) не найдено среди последних. Уточните поиск или поставьте галочку «Искать по всем сделкам компании».")}</div>`;
+    document.querySelectorAll(".deal").forEach(c => c.onclick = () => { SELD = CURD.find(x => x.id === c.dataset.d); document.querySelectorAll(".deal").forEach(x => x.classList.toggle("sel", x === c)); pick(); });
   } catch (e) { $("#dl").innerHTML = `<div class="mini" style="color:#b3261e">${esc(e.message)}</div>`; }
+}
+function pick() {
+  $("#warn") && $("#warn").remove();
+  if (!SELD) { $("#ok").disabled = true; return; }
+  if (SELD.cash) { $("#ok").disabled = false; return; }
+  $("#ok").disabled = true;
+  $("#res").insertAdjacentHTML("beforebegin", `<div class="warnbox" id="warn"><b>Это не наличная сделка:</b> форма оплаты «${esc(SELD.form_z || "не указана")}», юр. лицо «${esc(SELD.org_z || "не указано")}». Наличные привязываются к сделкам с формой НАЛ и юр. лицом ИП.
+    <label style="display:block;margin-top:6px"><input type="checkbox" id="force"> Сделка выбрана верно, привязать всё равно (это попадёт в журнал)</label></div>`);
+  $("#force").onchange = () => { $("#ok").disabled = !$("#force").checked; };
 }
 function deltaPreview(d) {
   if (!CURO || CURO.op_type !== "Дельта") return "";
@@ -152,15 +166,15 @@ function deltaPreview(d) {
   return `<div class="m"><b>В сделку добавится приход: ${d.hours_z} ч × ${rub(d.rate)} = ${rub(d.hours_z * d.rate)}</b></div>`;
 }
 function dealHtml(d) {
-  return `<div class="deal" data-d="${d.id}"><div><div class="t">${esc(d.name || "Без названия")} <span class="mini">№${esc(d.number)}</span></div>
-    <div class="m">${esc(d.stage || "—")}${d.manager ? " · менеджер " + esc(d.manager) : ""} · клиент ${esc(d.client || "—")}</div>${deltaPreview(d)}</div>
+  return `<div class="deal" data-d="${d.id}"><div><div class="t">${esc(d.name || "Без названия")} <span class="mini">№${esc(d.number)}</span>${d.amount_match ? '<span class="tagc ok">сумма совпала</span>' : ""}${d.cash ? '<span class="tagc ok">НАЛ · ИП</span>' : `<span class="tagc no">${esc(d.form_z || "форма не указана")} · ${esc(d.org_z || "юр. лицо не указано")}</span>`}</div>
+    <div class="m">${esc(d.stage || "—")}${d.manager ? " · менеджер " + esc(d.manager) : ""} · клиент ${esc(d.client || "—")}${d.phone ? " · " + esc(d.phone) : ""}${d.address ? " · " + esc(d.address) : ""}</div>${deltaPreview(d)}</div>
     <div class="n"><b>${d.total ? rub(d.total) : "—"}</b><div class="mini">оплачено ${rub(d.paid)}</div></div></div>`;
 }
 async function confirmBind() {
   const u = ensureUser(); if (!u || !SELD) return;
   const btn = $("#ok"); btn.disabled = true; btn.textContent = "Привязываю…";
   try {
-    const r = await jpost(api(`/${CURO.id}/bind`), {deal: SELD, user: u}); const e = r.effect, delta = CURO.op_type === "Дельта";
+    const r = await jpost(api(`/${CURO.id}/bind`), {deal: SELD, user: u, force: !SELD.cash && !!($("#force") && $("#force").checked)}); const e = r.effect, delta = CURO.op_type === "Дельта";
     $("#res").innerHTML = `<div class="res"><b>Готово: привязано к сделке №${esc(SELD.number)} «${esc(SELD.name)}».</b><br>
       ${delta ? `Дельта <b>${rub(CURO.amount)}</b> записана в сделку (в «Сумму платежей» не входит). Добавлен приход <b>${rub(e.delta_income)}</b> = ${e.hours_z} ч × ${rub(e.rate_z)} (Часы З × Ставка З).`
         : `Создан платёж <b>${rub(CURO.amount)}</b> наличными, признак <b>${esc(CURO.op_type)}</b>.`}<br>
