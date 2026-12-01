@@ -445,26 +445,6 @@ def payments_page(request: Request):
     return TEMPLATES.TemplateResponse("payments.html", {"request": request, "base": base})
 
 
-@router.get("/payments/cash", response_class=HTMLResponse)
-def cash_page(request: Request, since: str = ""):
-    """Приходы наличных из группы «ЗАЛОГИ 2.0» (Telegram). Только показ: данные кладёт scripts/load_zalogi_cash.py, который
-    читает группу и ничего в неё не пишет."""
-    base = request.headers.get("x-forwarded-prefix", "").rstrip("/")
-    conn = _db(request.app.state.settings)
-    conn.row_factory = __import__("sqlite3").Row
-    try:
-        rows = [dict(r) for r in conn.execute(
-            "SELECT * FROM zalogi_cash WHERE substr(received_at,1,10) >= ? ORDER BY received_at DESC",
-            (since or "0000-00-00",))]
-        loaded = (_one(conn, "SELECT max(loaded_at) FROM zalogi_cash") or [None])[0]
-    except Exception:   # noqa: BLE001 — таблицы ещё нет: загрузчик не запускали
-        rows, loaded = [], None
-    total = sum(r["amount"] or 0 for r in rows)
-    return TEMPLATES.TemplateResponse("cash.html", {"request": request, "base": base, "rows": rows, "total": total,
-                                                    "loaded": loaded, "since": since,
-                                                    "no_note": sum(1 for r in rows if not r["manager"])})
-
-
 # Колонки с фильтром «как в Excel»: выражение SQL, по которому берутся значения. Пустое значение — маркер EMPTY.
 EMPTY = "__empty__"
 COLS = {

@@ -226,3 +226,16 @@ def test_leftover_test_rows_are_purged(env):
     conn.execute("INSERT INTO cash_ops (src, msg_id, received_at, amount, op_type) VALUES ('test', -1, '2026-12-01T09:00', 1, 'Оплата')"); conn.commit()
     rows = c.get("/payments/cash/api/ops").json()["rows"]
     assert all(o["src"] == "group" for o in rows) and len(rows) == 5
+
+
+def test_skip_unskip_and_single_page(env):
+    c, ops, crm, *_ = env
+    oid = ops[101]["id"]
+    assert c.post(f"/payments/cash/api/{oid}/skip", json={"reason": "внесено вручную", "user": "П"}).status_code == 200
+    o = next(o for o in c.get("/payments/cash/api/ops").json()["rows"] if o["id"] == oid)
+    assert o["status"] == "skipped" and "внесено вручную" in o["note"]
+    assert bind(c, oid).status_code == 400 and crm.posts == []        # пропущенный приход привязать нельзя, пока не вернули в работу
+    assert c.post(f"/payments/cash/api/{oid}/unskip").status_code == 200 and c.post(f"/payments/cash/api/{oid}/unskip").status_code == 400
+    assert c.get("/payments/cash", headers={"x-forwarded-prefix": "/dashboard"}).status_code == 200
+    r = c.get("/payments/cash/bind", headers={"x-forwarded-prefix": "/dashboard"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/dashboard/payments/cash"

@@ -20,7 +20,7 @@ import re
 
 import httpx
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.payments_ui import (FIELD_DEAL_SUM, FIELD_PAID, FIELD_RATE, TEMPLATES, _client, _company_deals, _create_payment, _db, _delete, _now, _num, _one,
                              _queue_tail, _run, _UserError, deal_payments)
@@ -35,7 +35,7 @@ FIELD_HOURS_Z = "custom-11379"      # «Часы З»
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cash_ops (
   id INTEGER PRIMARY KEY AUTOINCREMENT, src TEXT NOT NULL DEFAULT 'group', msg_id INTEGER, received_at TEXT, amount REAL, op_type TEXT, manager TEXT,
-  purpose TEXT, customer TEXT, executor TEXT, status TEXT NOT NULL DEFAULT 'new',   -- new | binding | bound | partial
+  purpose TEXT, customer TEXT, executor TEXT, status TEXT NOT NULL DEFAULT 'new',   -- new | binding | bound | partial | skipped
   hours REAL, asked_at TEXT, deal_id TEXT, deal_number TEXT, deal_name TEXT, deal_client TEXT, bound_at TEXT, bound_by TEXT, sim TEXT, note TEXT, pay_ids TEXT,
   UNIQUE (src, msg_id)
 );
@@ -57,7 +57,7 @@ def _mode(settings) -> str:
 
 
 def _since(settings) -> str:
-    return getattr(settings, "cash_since", "2026-12-01")
+    return getattr(settings, "cash_since", "2026-11-16")
 
 
 def _kind_of(op_type: str | None) -> str:
@@ -95,10 +95,17 @@ def _get(conn, oid: int) -> dict:
     return dict(r)
 
 
-@router.get("/payments/cash/bind", response_class=HTMLResponse)
-def bind_page(request: Request):
+@router.get("/payments/cash", response_class=HTMLResponse)
+def cash_page(request: Request):
+    """Страница «Наличные»: приходы из группы «ЗАЛОГИ 2.0» и привязка их к сделкам (одна страница, без отдельной вкладки)."""
     base = request.headers.get("x-forwarded-prefix", "").rstrip("/")
     return TEMPLATES.TemplateResponse("cash_bind.html", {"request": request, "base": base, "mode": _mode(request.app.state.settings)})
+
+
+@router.get("/payments/cash/bind")
+def old_bind_tab(request: Request):
+    base = request.headers.get("x-forwarded-prefix", "").rstrip("/")
+    return RedirectResponse(f"{base}/payments/cash", status_code=303)
 
 
 @router.get("/payments/cash/api/ops")
@@ -326,6 +333,38 @@ async def api_kind(request: Request, oid: int):
         if op["status"] != "new":
             raise _UserError("Признак меняется только у непривязанной операции (сначала отмените привязку).")
         conn.execute("UPDATE cash_ops SET op_type=?, note=COALESCE(note,'') || ? WHERE id=?", (kind, f"признак назначен вручную ({(body.get('user') or '')[:40]}); ", oid))
+        conn.commit()
+        return {"ok": True}
+    return await _run(request, go)
+
+
+@router.post("/payments/cash/api/{oid}/skip")
+async def api_skip(request: Request, oid: int):
+    """«Уже учтено»: приход не нужно привязывать (например, его раньше внесли вручную). Ничего в CRM не меняется; вернуть в работу можно."""
+    body = await request.json()
+
+    def go():
+        conn = _db(request.app.state.settings)
+        _ensure(conn)
+        op = _get(conn, oid)
+        if op["status"] != "new":
+            raise _UserError("Пропустить можно только непривязанный приход.")
+        why = (body.get("reason") or "уже учтено").strip()[:120]
+        conn.execute("UPDATE cash_ops SET status='skipped', note=? , bound_by=?, bound_at=? WHERE id=?", (f"пропущено: {why}", (body.get("user") or "")[:60], _now(), oid))
+        conn.commit()
+        return {"ok": True}
+    return await _run(request, go)
+
+
+@router.post("/payments/cash/api/{oid}/unskip")
+async def api_unskip(request: Request, oid: int):
+    def go():
+        conn = _db(request.app.state.settings)
+        _ensure(conn)
+        op = _get(conn, oid)
+        if op["status"] != "skipped":
+            raise _UserError("Приход не пропущен.")
+        conn.execute("UPDATE cash_ops SET status='new', note=NULL, bound_by=NULL, bound_at=NULL WHERE id=?", (oid,))
         conn.commit()
         return {"ok": True}
     return await _run(request, go)

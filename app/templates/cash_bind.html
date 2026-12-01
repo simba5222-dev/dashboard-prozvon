@@ -4,9 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>Наличные: привязка к сделкам</title>
+<title>Наличные — приходы из группы «Залоги»</title>
 <style>{% include '_pay_style.html' %}
 .cashwrap{padding:18px 22px}
+.cards{display:flex;gap:14px;flex-wrap:wrap;margin:0 0 14px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 18px;min-width:170px}
+.card b{display:block;font-size:22px;color:var(--money)}
+.card span{color:var(--ink2);font-size:13px}
+.filt{display:flex;gap:10px;align-items:center;margin:0 0 12px;font-size:14px;flex-wrap:wrap}
+.filt select,.filt input{padding:6px 10px;border:1px solid var(--line);border-radius:8px;font:inherit}
 .off{background:#ffe3e3;border:1px solid #f1b3b3;color:#8a1c14;border-radius:12px;padding:12px 16px;margin:0 0 14px;font-size:14px}
 .help{color:var(--ink2);font-size:13px;margin:0 0 14px;max-width:1000px;line-height:1.5}
 table.c{border-collapse:collapse;width:100%;background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden}
@@ -16,7 +22,7 @@ table.c tr:nth-child(even) td{background:var(--zebra)}
 .amt{text-align:right;white-space:nowrap;font-weight:700;color:var(--money)}
 .tag{display:inline-block;padding:2px 9px;border-radius:10px;font-size:12px;font-weight:700;white-space:nowrap}
 .k-Оплата{background:#e3f4e1;color:#1e7b1e}.k-Залог{background:#fff0d6;color:#a35c00}.k-Дельта{background:#e1ecff;color:#1f55c9}.k-Возврат{background:#eee;color:#555}.k-Не{background:#ffe3e3;color:#b3261e}
-.st-new{background:#f1f3f6;color:#555}.st-binding,.st-partial{background:#fff3dc;color:#a35c00}.st-bound{background:#e3f4e1;color:#1e7b1e}
+.st-skipped{background:#eee;color:#777}.st-new{background:#f1f3f6;color:#555}.st-binding,.st-partial{background:#fff3dc;color:#a35c00}.st-bound{background:#e3f4e1;color:#1e7b1e}
 .acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .acts button,.acts select{padding:6px 11px;border-radius:8px;border:1px solid var(--line);background:#fff;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
 .acts button.p{background:var(--ink);color:#fff;border-color:var(--ink)}
@@ -48,11 +54,12 @@ table.c tr:nth-child(even) td{background:var(--zebra)}
 <div class="page"><div class="panel">
   <div class="bar">
     <div class="sections"><a href="{{ base }}/payments">Платежи</a><a href="{{ base }}/payments/invoices">Счета</a><a class="on" href="{{ base }}/payments/cash">Наличные</a></div>
-    <div class="sections" style="margin-left:6px"><a href="{{ base }}/payments/cash">Приходы из группы</a><a class="on" href="{{ base }}/payments/cash/bind">Привязка к сделкам</a></div>
   </div>
   <div class="cashwrap">
     {% if mode == 'off' %}<div class="off"><b>Привязка наличных выключена.</b> Список виден, но привязать приход к сделке сейчас нельзя.</div>{% endif %}
-    <p class="help"><span class="tag k-Оплата">Оплата</span> привязывается к сделке как обычный платёж. <span class="tag k-Залог">Залог</span> привязывается так же, но со статусом ЗАЛОГ: в «Сумму платежей» сделки не входит, пока его не зачтут в оплату. <span class="tag k-Дельта">Дельта</span> привязывается к сделке, а в самой сделке добавляется приход на сумму «Часы З × Ставка З» (числа берутся из сделки в CRM); сама дельта в «Сумму платежей» не входит. «Возврат залога» к сделке не привязывается. Приходы берутся из группы «ЗАЛОГИ 2.0» с <span id="since"></span>. Если менеджер не пояснил приход в группе, выберите признак вручную.</p>
+    <p class="help"><span class="tag k-Оплата">Оплата</span> привязывается к сделке как обычный платёж. <span class="tag k-Залог">Залог</span> привязывается так же, но со статусом ЗАЛОГ: в «Сумму платежей» сделки не входит, пока его не зачтут в оплату. <span class="tag k-Дельта">Дельта</span> привязывается к сделке, а в самой сделке добавляется приход на сумму «Часы З × Ставка З» (числа берутся из сделки в CRM); сама дельта в «Сумму платежей» не входит. «Возврат залога» к сделке не привязывается. Приходы берутся из группы «ЗАЛОГИ 2.0» (в группу ничего не пишется) с <span id="since"></span>, список пополняется сам каждые 10 минут. Если менеджер не пояснил приход, выберите признак вручную. Приход, который уже учтён раньше, нажмите «Пропустить».</p>
+    <div class="cards" id="cards"></div>
+    <div class="filt">Показывать: <select id="fst"><option value="all">все</option><option value="new" selected>непривязанные</option><option value="bound">привязанные</option><option value="skipped">пропущенные</option></select> С даты: <input type="date" id="fsince"></div>
     <table class="c"><thead><tr><th>Дата</th><th>Сумма</th><th>Признак</th><th>Менеджер</th><th>Пояснение</th><th>Заказчик / исполнитель</th><th>Состояние</th><th>Действия</th></tr></thead><tbody id="rows"><tr><td colspan="8">Загрузка…</td></tr></tbody></table>
     <div class="mini" id="info" style="margin-top:8px"></div>
   </div>
@@ -66,7 +73,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const rub = n => (Math.round(Number(n) * 100) / 100).toLocaleString("ru-RU", {maximumFractionDigits: 2}) + " ₽";
 const api = p => BASE + "/payments/cash/api" + p;
-const STN = {new: "не привязана", binding: "привязывается…", partial: "нужна проверка", bound: "привязана"};
+const STN = {new: "не привязана", binding: "привязывается…", partial: "нужна проверка", bound: "привязана", skipped: "пропущена (уже учтена)"};
 let OPS = [], CURD = [], SELD = null, CURO = null, MODE = "live";
 function user() { return localStorage.getItem("payUser") || ""; }
 function ensureUser() { let n = user(); if (!n) { n = (prompt("Ваше имя (фамилия) — оно запишется в журнал:") || "").trim(); if (n) localStorage.setItem("payUser", n); } return n; }
@@ -75,22 +82,36 @@ async function jget(u) { const r = await fetch(u, {credentials: "same-origin"});
 async function jpost(u, b) { const r = await fetch(u, {method: "POST", headers: {"Content-Type": "application/json"}, credentials: "same-origin", body: JSON.stringify(b || {})}); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || ("Ошибка " + r.status)); return d; }
 const kcls = k => "k-" + String(k).split(" ")[0];
 
+function shown() {
+  const st = $("#fst").value, since = $("#fsince").value;
+  return OPS.filter(o => (st === "all" || o.status === st || (st === "new" && ["binding", "partial"].includes(o.status))) && (!since || (o.received_at || "").slice(0, 10) >= since));
+}
+function draw() {
+  const L = shown(), sum = a => a.reduce((t, o) => t + (o.amount || 0), 0);
+  const nb = OPS.filter(o => o.status === "new" && ["Оплата", "Залог", "Дельта"].includes(o.op_type)), nk = OPS.filter(o => o.status === "new" && o.op_type === "Не определён");
+  $("#cards").innerHTML = `<div class="card"><b>${rub(sum(OPS))}</b><span>приходов из группы, всего ${OPS.length}</span></div><div class="card"><b>${nb.length}</b><span>ждут привязки (${rub(sum(nb))})</span></div>
+    <div class="card"><b>${OPS.filter(o => o.status === "bound").length}</b><span>привязано к сделкам</span></div><div class="card"><b>${nk.length}</b><span>без признака (менеджер не пояснил)</span></div>`;
+  $("#info").textContent = L.length ? `Показано: ${L.length} из ${OPS.length}` : "По этому фильтру приходов нет.";
+  $("#rows").innerHTML = L.length ? L.map(row).join("") : '<tr><td colspan="8">Нет приходов по выбранному фильтру.</td></tr>';
+  document.querySelectorAll("[data-act]").forEach(b => b.onclick = () => act(b.dataset.act, Number(b.dataset.id)));
+  document.querySelectorAll("[data-kind]").forEach(x => x.onchange = () => act("kind", Number(x.dataset.kind), x.value));
+}
 async function load() {
   const d = await jget(api("/ops")); OPS = d.rows; MODE = d.mode; $("#since").textContent = d.since.split("-").reverse().join(".");
-  $("#info").textContent = OPS.length ? `Операций: ${OPS.length}` : "Новых приходов из группы пока нет. Список пополняется автоматически каждые 10 минут.";
-  $("#rows").innerHTML = OPS.length ? OPS.map(row).join("") : '<tr><td colspan="8">Пока пусто.</td></tr>';
-  document.querySelectorAll("[data-act]").forEach(b => b.onclick = () => act(b.dataset.act, Number(b.dataset.id)));
-  document.querySelectorAll("[data-kind]").forEach(s => s.onchange = () => act("kind", Number(s.dataset.kind), s.value));
+  draw();
 }
+$("#fst").onchange = draw; $("#fsince").onchange = draw;
 function row(o) {
   const canBind = ["Оплата", "Залог", "Дельта"].includes(o.op_type) && o.status === "new" && MODE !== "off";
   let b = "";
   if (o.status === "bound" || o.status === "partial") b = `<button data-act="undo" data-id="${o.id}">Отменить привязку</button>` + (o.op_type === "Залог" && o.status === "bound" ? `<button data-act="offset" data-id="${o.id}">Зачесть залог в оплату</button>` : "");
-  else if (o.op_type === "Не определён") b = `<select data-kind="${o.id}"><option value="">Выбрать признак…</option><option>Оплата</option><option>Залог</option><option>Дельта</option><option>Возврат залога</option></select>`;
-  else if (canBind) b = `<button class="p" data-act="bind" data-id="${o.id}">Привязать к сделке</button>`;
+  else if (o.op_type === "Не определён") b = `<select data-kind="${o.id}"><option value="">Выбрать признак…</option><option>Оплата</option><option>Залог</option><option>Дельта</option><option>Возврат залога</option></select><button data-act="skip" data-id="${o.id}">Пропустить</button>`;
+  else if (o.status === "skipped") b = `<button data-act="unskip" data-id="${o.id}">Вернуть в работу</button>`;
+  else if (canBind) b = `<button class="p" data-act="bind" data-id="${o.id}">Привязать к сделке</button><button data-act="skip" data-id="${o.id}">Пропустить</button>`;
   else b = o.status === "binding" ? '<span class="mini">идёт привязка…</span>' : '<span class="mini">только отметка</span>';
   const deal = (o.status === "bound" || o.status === "partial") && o.deal_id ? `<div class="mini">→ сделка №${esc(o.deal_number)} «${esc(o.deal_name)}»<br>${esc(o.deal_client)} ${o.bound_by ? "· " + esc(o.bound_by) : ""}</div>` : "";
-  return `<tr><td>${esc((o.received_at || "").slice(0, 16).replace("T", " "))}</td><td class="amt">${rub(o.amount)}</td>
+  const dt = (o.received_at || "").slice(0, 16); const when = dt ? dt.slice(8, 10) + "." + dt.slice(5, 7) + "." + dt.slice(2, 4) + " " + dt.slice(11) : "";
+  return `<tr><td style="white-space:nowrap">${esc(when)}</td><td class="amt">${rub(o.amount)}</td>
     <td><span class="tag ${kcls(o.op_type)}">${esc(o.op_type)}</span></td><td>${o.manager ? esc(o.manager) : '<span class="mini">не пояснил</span>'}</td><td>${esc(o.purpose)}</td><td>${esc(o.customer)}<div class="mini">${esc(o.executor)}</div></td>
     <td><span class="tag st-${o.status}">${STN[o.status] || o.status}</span>${deal}${o.note ? `<div class="mini">${esc(o.note)}</div>` : ""}</td><td><div class="acts">${b}</div></td></tr>`;
 }
@@ -99,6 +120,8 @@ async function act(a, id, arg) {
   try {
     if (a === "bind") return openBind(o);
     if (a === "kind") { if (!arg) return; await jpost(api(`/${id}/kind`), {kind: arg, user: user()}); toast("Признак назначен"); }
+    if (a === "skip") { const why = prompt("Почему пропускаем (например: уже внесено вручную)?", "уже учтено"); if (why === null) return; await jpost(api(`/${id}/skip`), {reason: why, user: ensureUser()}); toast("Приход пропущен"); }
+    if (a === "unskip") { await jpost(api(`/${id}/unskip`)); toast("Приход возвращён в работу"); }
     if (a === "undo") { if (!confirm("Отменить привязку? Созданные в CRM платежи этой операции будут удалены.")) return; await jpost(api(`/${id}/undo`)); toast("Привязка отменена, платежи в CRM удалены"); }
     if (a === "offset") { if (!confirm("Зачесть залог в оплату? Платёж войдёт в «Сумму платежей» сделки.")) return; await jpost(api(`/${id}/offset`)); toast("Залог зачтён в оплату"); }
     await load();
