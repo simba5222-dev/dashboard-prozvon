@@ -225,6 +225,39 @@ def _row_from(x: dict, inc: dict, stages: dict) -> tuple:
             iv["id"] if iv else None, iva.get("custom-number") if iv else None)
 
 
+_PAYER_NAME = re.compile(r"Плательщик:\s*(.+?)(?:,\s*ИНН|\.\s+[А-ЯA-Z]|$)", re.S)
+
+
+def _row_with_payer(conn, x: dict, inc: dict, stages: dict) -> tuple:
+    """Строка кэша платежа; если у платежа нет связи с компанией (платёж из 1С: загрузчик пишет плательщика только в описание и в поле ИНН custom-30007),
+    плательщика берём по ИНН из нашей копии справочника компаний (без обращения к Synergy), а при её отсутствии — название из описания.
+    Так в списке не «— не указан —», а настоящий контрагент, и подсказки сделок ищутся по его карточке (01.12.2026, платёж CКБП-003587 на 17,6 млн ₽)."""
+    row = list(_row_from(x, inc, stages))
+    if row[16]:
+        return tuple(row)
+    a = x["attributes"]
+    desc = str(a.get("description") or "")
+    raw = (a.get("customs") or {}).get("custom-30007")
+    inn = re.sub(r"\D", "", str(raw).split(".")[0]) if raw not in (None, "") else ""
+    if not re.fullmatch(r"\d{10,12}", inn):
+        m = re.search(r"ИНН\s*(\d{10,12})", desc)
+        inn = m.group(1) if m else ""
+    if not inn:
+        return tuple(row)
+    row[18] = inn
+    try:
+        from app import company_index as ci
+        found = sorted((c for c in ci.companies_by_inn(None, conn, inn, refresh=False, use_api=False)), key=lambda c: c["attributes"].get("created-at") or "")
+    except Exception:   # noqa: BLE001 — справочника нет: останется название из описания
+        found = []
+    if found:
+        row[16], row[17] = found[0]["id"], found[0]["attributes"].get("name")
+    else:
+        nm = _PAYER_NAME.search(desc)
+        row[17] = nm.group(1).strip(" .,") if nm else None
+    return tuple(row)
+
+
 def sync_payments(cl: SynergyClient, conn, full: bool = False) -> int:
     """Обновить копию платежей. Обычно — только изменившиеся с прошлого раза (сортировка по updated-at); полная — раз в 6 часов."""
     stages = _stages(cl, conn)
@@ -247,7 +280,7 @@ def sync_payments(cl: SynergyClient, conn, full: bool = False) -> int:
             newest = max(newest, upd)
             seen.add(x["id"])
             if upd >= water:
-                conn.execute(INSERT_PAY, _row_from(x, inc, stages))
+                conn.execute(INSERT_PAY, _row_with_payer(conn, x, inc, stages))
                 n += 1
         conn.commit()
         if len(rows) < 50 or (not full and all((x["attributes"].get("updated-at") or "") < water for x in rows)):
@@ -273,7 +306,7 @@ def _refresh_rows(cl: SynergyClient, conn, ids: list[str]) -> None:
             conn.execute("DELETE FROM pay_cache WHERE id=?", (pid,))
             continue
         inc = {(i["type"], i["id"]): {**i["attributes"], "_rel": i.get("relationships") or {}} for i in d.get("included") or []}
-        conn.execute(INSERT_PAY, _row_from(d["data"], inc, stages))
+        conn.execute(INSERT_PAY, _row_with_payer(conn, d["data"], inc, stages))
     conn.commit()
 
 
