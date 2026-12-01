@@ -122,6 +122,23 @@ def name_calls(body: str, rows: list[dict]) -> tuple[str, list[int]]:
     return "\n".join(parts), sorted(used)
 
 
+def save_with_retry(conn, sql: str, args: tuple, tries: int = 12) -> None:
+    """Запись с повтором: 02.12.2026 разбор упал на «database is locked» после 30 секунд ожидания — оплаченный ответ модели пропал, отчёт не собрался.
+    Ждём до ~6 минут (паузы 2, 4, 8, 16, 30… секунд); на любой другой ошибке падаем сразу."""
+    import sqlite3
+    import time
+    for i in range(tries):
+        try:
+            conn.execute(sql, args)
+            conn.commit()
+            return
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc) or i == tries - 1:
+                raise
+            logger.warning("база занята, повтор записи через %s с (%s из %s)", min(30, 2 ** (i + 1)), i + 1, tries)
+            time.sleep(min(30, 2 ** (i + 1)))
+
+
 def process(conn, settings, login: str, dept: str, day: str, *, redo: bool, summary: bool) -> str | None:
     calls = day_calls(conn, login, day)
     talk = [c for c in calls if c["dur"] >= MIN_TALK_SEC]
@@ -136,9 +153,8 @@ def process(conn, settings, login: str, dept: str, day: str, *, redo: bool, summ
         if res is None:
             logger.warning("%s: нет ответа по звонку %s", login, c["uid"])
             continue
-        conn.execute("INSERT OR REPLACE INTO coach_calls VALUES (?,?,?,?,?,?)",
-                     (c["uid"], login, day, json.dumps(res, ensure_ascii=False), settings.anthropic_model, coach.now()))
-        conn.commit()
+        save_with_retry(conn, "INSERT OR REPLACE INTO coach_calls VALUES (?,?,?,?,?,?)",
+                        (c["uid"], login, day, json.dumps(res, ensure_ascii=False), settings.anthropic_model, coach.now()))
         done[c["uid"]] = res
         new += 1
     print(f"{login} {day}: звонков {len(calls)}, разговоров ≥{MIN_TALK_SEC}с {len(talk)}, с расшифровкой {len(with_text)}, разобрано заново {new}")
@@ -193,9 +209,8 @@ def process(conn, settings, login: str, dept: str, day: str, *, redo: bool, summ
     body, named = name_calls(body, rows)
     links = "\n".join(f"{rows[n-1]['name']} · {rows[n-1]['when']} · {rows[n-1]['dur']} с · {pretty_phone(rows[n-1]['phone'])}\n{BASE_URL}/call/{rows[n-1]['uid']}" for n in named)
     text = header + body + ("\n\nВсе упомянутые звонки (запись и расшифровка):\n" + links if links else "")
-    conn.execute("INSERT OR REPLACE INTO coach_reports VALUES (?,?,?,?,?)",
-                 (login, day, text, json.dumps(stats, ensure_ascii=False), coach.now()))
-    conn.commit()
+    save_with_retry(conn, "INSERT OR REPLACE INTO coach_reports VALUES (?,?,?,?,?)",
+                    (login, day, text, json.dumps(stats, ensure_ascii=False), coach.now()))
     return text
 
 

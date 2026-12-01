@@ -78,6 +78,19 @@ def load(day: str, generate: bool = False) -> dict[str, str]:
     return {l: got[l] for l in LOGINS if l in got}
 
 
+def worked(day: str) -> list[str]:
+    """Кто из двоих в этот день реально говорил по телефону (разговор от 20 с): у них отчёт обязан быть. Так сторож замечает и «отчёт не собрался», а не только «не ушёл»."""
+    conn = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=30)
+    try:
+        rows = conn.execute("SELECT DISTINCT vats_login FROM calls WHERE local_date=? AND duration_sec>=20", (day,)).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    finally:
+        conn.close()
+    have = {r[0] for r in rows}
+    return [l for l in LOGINS if l in have]
+
+
 def notify(text: str) -> None:
     subprocess.run([sys.executable, str(ROOT / "scripts" / "notify_telegram.py"), text], cwd=str(ROOT), check=False)
 
@@ -92,10 +105,16 @@ def main() -> int:
     a = ap.parse_args()
     sent = json.loads(MARK.read_text(encoding="utf-8")) if MARK.exists() else {}
     if a.check:
-        expected = list(load(a.date))
+        reports = load(a.date)
+        expected = [l for l in LOGINS if l in reports or l in worked(a.date)]
         if not expected:
-            print("за", a.date, "отчётов нет (выходной или звонков не было) — проверять нечего")
+            print("за", a.date, "звонков и отчётов нет (выходной) — проверять нечего")
             return 0
+        lost = [l for l in expected if l not in reports]
+        if lost:
+            notify(f"Тренерский отчёт за {a.date} не собран по: {', '.join(lost)} (звонки были, отчёта в базе нет). Смотреть journalctl -u dashboard-coach-report; запустить: scripts/coach_report.py --date {a.date} --apply")
+            print("НЕ собран:", lost, "— оповещение ушло в Telegram")
+            return 1
         if all(l in sent.get(a.date, {}) for l in expected):
             print("за", a.date, "отправлено:", ", ".join(expected))
             return 0

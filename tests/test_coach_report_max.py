@@ -21,6 +21,7 @@ def env(tmp_path, monkeypatch):
     db = tmp_path / "d.db"
     c = sqlite3.connect(db)
     c.execute("CREATE TABLE coach_reports (vats_login TEXT NOT NULL, local_date TEXT NOT NULL, text TEXT NOT NULL, stats_json TEXT, created_at TEXT NOT NULL, PRIMARY KEY (vats_login, local_date))")
+    c.execute("CREATE TABLE calls (vats_login TEXT, local_date TEXT, duration_sec INTEGER)")
     c.commit()
     monkeypatch.setattr(crm, "DB", db)
     monkeypatch.setattr(crm, "MARK", tmp_path / "sent.json")
@@ -32,9 +33,15 @@ def env(tmp_path, monkeypatch):
         c.execute("INSERT OR REPLACE INTO coach_reports VALUES (?,?,?,?,?)", (login, day, text, "{}", "x"))
         c.commit()
 
+    def call(login, dur=60, day=DAY):
+        c.execute("INSERT INTO calls VALUES (?,?,?)", (login, day, dur))
+        c.commit()
+    env_call = call
+
     def run(*args):
         monkeypatch.setattr(sys, "argv", ["coach_report_max.py", "--date", DAY, *args])
         return crm.main()
+    add.call = call
     return add, run, sent, notes, tmp_path
 
 
@@ -122,3 +129,19 @@ def test_chunks_respect_limit_and_keep_all_text():
     assert crm.chunks("короткий") == ["короткий"]
     huge = "x" * (crm.MAX_LEN * 2 + 10)
     assert "".join(crm.chunks(huge)) == huge and all(len(p) <= crm.MAX_LEN for p in crm.chunks(huge))
+
+
+def test_check_alerts_when_calls_were_but_report_was_not_built(env):
+    """Дыра, найденная 02.12: разбор упал на блокировке базы, отчётов нет, а сторож считал это «выходным»."""
+    add, run, sent, notes, tmp = env
+    add.call("ткачевин"); add.call("никитин", 90)
+    assert run("--check") == 1 and len(notes) == 1 and "не собран" in notes[0] and "ткачевин" in notes[0] and "никитин" in notes[0]
+    notes.clear()
+    add("ткачевин", "A")                                                                    # собрали только одного
+    assert run("--check") == 1 and "никитин" in notes[0] and "ткачевин" not in notes[0]
+
+
+def test_short_calls_do_not_make_a_report_mandatory(env):
+    add, run, sent, notes, tmp = env
+    add.call("ткачевин", 8); add.call("никитин", 19)                                         # только короткие: отчёта не ждём
+    assert run("--check") == 0 and notes == []
