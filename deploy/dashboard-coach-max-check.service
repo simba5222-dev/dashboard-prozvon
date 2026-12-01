@@ -1,0 +1,12 @@
+[Unit]
+Description=Сторож: тренерские отчёты за вчера дошли в MAX (если нет — сообщение в Telegram)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=claude
+Group=claude
+UMask=0002
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/.venv/bin/python scripts/coach_report_max.py --check
+TimeoutStartSec=5min

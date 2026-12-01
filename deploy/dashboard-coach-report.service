@@ -1,5 +1,5 @@
 [Unit]
-Description=Дашборд: тренерский отчёт по Ткачевину и Никитину за вчера
+Description=Дашборд: тренерский отчёт по Ткачевину и Никитину за вчера (Telegram «Сторож звонков», затем MAX «Личный помощник»)
 After=network-online.target
 
 [Service]
@@ -9,4 +9,6 @@ Group=claude
 UMask=0002
 WorkingDirectory=/home/claude/dashboard
 ExecStart=/home/claude/dashboard/.venv/bin/python scripts/coach_report.py --apply
+# с 02.12.2026 те же отчёты уходят и в MAX — сразу после разбора (не отдельным таймером: иначе мог бы стартовать, пока разбор ещё идёт)
+ExecStartPost=/home/claude/dashboard/.venv/bin/python scripts/coach_report_max.py --apply
 TimeoutStartSec=30min

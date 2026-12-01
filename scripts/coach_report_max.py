@@ -6,9 +6,11 @@
     ... --force                                                                                 отправить повторно
     ... --check                                                                                 сторож: если за дату не отправлено — сообщение в Telegram
 
-Тексты берутся из таблицы `coach_reports` (их собирает coach_report.py — таймер `dashboard-coach-report` в 08:15 или ручной запуск). Если для кого-то из двоих отчёта ещё нет,
-скрипт сам запускает coach_report.py за эту дату (разбор звонков идёт один раз, повторный запуск ничего не стоит). Длинный отчёт режется по строкам на сообщения до 3800 знаков.
-Один день — одна отправка (data/coach_max_sent.json). Сбой при --apply уходит в Telegram: отчёт не должен пропасть молча.
+Ежедневно (с 02.12.2026) запускается ПОСЛЕ разбора звонков: `ExecStartPost` службы `dashboard-coach-report` (таймер 08:15), поэтому отправка идёт сразу, как отчёты готовы, и никогда
+не стартует параллельно с разбором. Сторож `dashboard-coach-max-check` (09:05) оповещает в Telegram, если отчёты есть, а в MAX не ушли.
+Тексты берутся из таблицы `coach_reports` (их собирает coach_report.py). Кого из двоих в этот день не было на звонках (нет отчёта) — пропускается; нет ни одного (выходной) — тихо выходим.
+`--generate` — если отчётов нет, сначала запустить coach_report.py за эту дату (только для ручного запуска). Длинный отчёт режется по строкам на сообщения до 3800 знаков.
+Один день — одна отправка на человека (data/coach_max_sent.json). Сбой при --apply уходит в Telegram: отчёт не должен пропасть молча.
 """
 from __future__ import annotations
 
@@ -26,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 LOGINS = ("ткачевин", "никитин")
 MARK = ROOT / "data" / "coach_max_sent.json"
+DB = ROOT / "data" / "dashboard.db"
 MAX_LEN = 3800
 
 
@@ -61,18 +64,18 @@ def chunks(text: str) -> list[str]:
     return out
 
 
-def load(day: str) -> dict[str, str]:
+def load(day: str, generate: bool = False) -> dict[str, str]:
     def read():
-        conn = sqlite3.connect(f"file:{ROOT / 'data' / 'dashboard.db'}?mode=ro", uri=True, timeout=30)
+        conn = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=30)
         try:
             return {r[0]: r[1] for r in conn.execute("SELECT vats_login, text FROM coach_reports WHERE local_date=?", (day,))}
         finally:
             conn.close()
     got = read()
-    if not all(l in got for l in LOGINS):
+    if generate and not all(l in got for l in LOGINS):
         subprocess.run([sys.executable, str(ROOT / "scripts" / "coach_report.py"), "--date", day], check=True, cwd=str(ROOT), capture_output=True, timeout=3000)
         got = read()
-    return got
+    return {l: got[l] for l in LOGINS if l in got}
 
 
 def notify(text: str) -> None:
@@ -85,25 +88,30 @@ def main() -> int:
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--generate", action="store_true", help="если отчётов нет — сначала собрать (разбор звонков)")
     a = ap.parse_args()
     sent = json.loads(MARK.read_text(encoding="utf-8")) if MARK.exists() else {}
     if a.check:
-        if all(l in sent.get(a.date, {}) for l in LOGINS):
-            print("за", a.date, "отправлено")
+        expected = list(load(a.date))
+        if not expected:
+            print("за", a.date, "отчётов нет (выходной или звонков не было) — проверять нечего")
             return 0
-        notify(f"Отчёты по Ткачевину и Никитину за {a.date} не ушли в MAX. Запустить вручную: scripts/coach_report_max.py --date {a.date} --apply")
+        if all(l in sent.get(a.date, {}) for l in expected):
+            print("за", a.date, "отправлено:", ", ".join(expected))
+            return 0
+        notify(f"Отчёты по менеджерам за {a.date} не ушли в MAX. Запустить вручную: scripts/coach_report_max.py --date {a.date} --apply")
         print("НЕ отправлено — оповещение ушло в Telegram")
         return 1
     try:
-        reports = load(a.date)
-        missing = [l for l in LOGINS if l not in reports]
-        if missing:
-            raise RuntimeError(f"нет отчёта за {a.date}: {', '.join(missing)}")
-        for login in LOGINS:
-            parts = chunks(reports[login])
-            print(f"== {login}: {len(reports[login])} знаков, сообщений {len(parts)}")
+        reports = load(a.date, a.generate)
+        if not reports:
+            print(f"отчётов за {a.date} нет (выходной или звонков не было) — отправлять нечего")
+            return 0
+        for login, text in reports.items():
+            parts = chunks(text)
+            print(f"== {login}: {len(text)} знаков, сообщений {len(parts)}")
             if not a.apply:
-                print(reports[login][:1500])
+                print(text[:1500])
                 continue
             if login in sent.get(a.date, {}) and not a.force:
                 print("уже отправлено")
