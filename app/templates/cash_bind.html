@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Наличные: привязка к сделкам</title>
+<style>{% include '_pay_style.html' %}
+.cashwrap{padding:18px 22px}
+.off{background:#ffe3e3;border:1px solid #f1b3b3;color:#8a1c14;border-radius:12px;padding:12px 16px;margin:0 0 14px;font-size:14px}
+.help{color:var(--ink2);font-size:13px;margin:0 0 14px;max-width:1000px;line-height:1.5}
+table.c{border-collapse:collapse;width:100%;background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+table.c th,table.c td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);font-size:14px;vertical-align:top}
+table.c th{background:#f5f6f8;color:var(--ink2);font-weight:600;font-size:13px}
+table.c tr:nth-child(even) td{background:var(--zebra)}
+.amt{text-align:right;white-space:nowrap;font-weight:700;color:var(--money)}
+.tag{display:inline-block;padding:2px 9px;border-radius:10px;font-size:12px;font-weight:700;white-space:nowrap}
+.k-Оплата{background:#e3f4e1;color:#1e7b1e}.k-Залог{background:#fff0d6;color:#a35c00}.k-Дельта{background:#e1ecff;color:#1f55c9}.k-Возврат{background:#eee;color:#555}.k-Не{background:#ffe3e3;color:#b3261e}
+.st-new{background:#f1f3f6;color:#555}.st-binding,.st-partial{background:#fff3dc;color:#a35c00}.st-bound{background:#e3f4e1;color:#1e7b1e}
+.acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.acts button,.acts select{padding:6px 11px;border-radius:8px;border:1px solid var(--line);background:#fff;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
+.acts button.p{background:var(--ink);color:#fff;border-color:var(--ink)}
+.acts button:hover{filter:brightness(.96)}
+.mini{font-size:12px;color:var(--ink2)}
+.ov{position:fixed;inset:0;background:rgba(20,24,32,.45);display:none;align-items:flex-start;justify-content:center;padding:4vh 16px;z-index:40;overflow:auto}
+.ov.open{display:flex}
+.dlg{background:#fff;border-radius:14px;width:min(920px,100%);padding:20px 22px;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.dlg h2{margin:0 0 4px;font-size:19px}
+.dlg .sub{color:var(--ink2);font-size:13px;margin:0 0 12px}
+.find{display:flex;gap:8px;margin:0 0 10px}
+.find input{flex:1;padding:9px 12px;border:1px solid var(--line);border-radius:9px;font:inherit}
+.btn{padding:9px 16px;border-radius:9px;border:1px solid var(--line);background:#fff;font:inherit;cursor:pointer}
+.btn.pr{background:var(--ink);color:#fff;border-color:var(--ink)}
+.btn[disabled]{opacity:.5;cursor:default}
+.deal{border:1px solid var(--line);border-radius:11px;padding:10px 14px;margin:0 0 8px;cursor:pointer;display:flex;justify-content:space-between;gap:12px}
+.deal:hover{border-color:#9aa6b8}.deal.sel{border-color:var(--ink);background:#f4f6fb}
+.deal .t{font-weight:700}.deal .m{color:var(--ink2);font-size:13px;margin-top:2px}.deal .n{text-align:right;white-space:nowrap}
+.res{background:#f4f9f3;border:1px solid #cfe5cc;border-radius:12px;padding:14px 16px;margin:12px 0 0;font-size:14px;line-height:1.5}
+.foot{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+</style>
+</head>
+<body>
+<div class="nav">
+  <div class="logo">ТЕХНО<small>РЕСУРС</small></div>
+  <a class="on" href="#">Финансы</a>
+  <span class="sp"></span>
+</div>
+<div class="page"><div class="panel">
+  <div class="bar">
+    <div class="sections"><a href="{{ base }}/payments">Платежи</a><a href="{{ base }}/payments/invoices">Счета</a><a class="on" href="{{ base }}/payments/cash">Наличные</a></div>
+    <div class="sections" style="margin-left:6px"><a href="{{ base }}/payments/cash">Приходы из группы</a><a class="on" href="{{ base }}/payments/cash/bind">Привязка к сделкам</a></div>
+  </div>
+  <div class="cashwrap">
+    {% if mode == 'off' %}<div class="off"><b>Привязка наличных выключена.</b> Список виден, но привязать приход к сделке сейчас нельзя.</div>{% endif %}
+    <p class="help"><span class="tag k-Оплата">Оплата</span> привязывается к сделке как обычный платёж. <span class="tag k-Залог">Залог</span> привязывается так же, но со статусом ЗАЛОГ: в «Сумму платежей» сделки не входит, пока его не зачтут в оплату. <span class="tag k-Дельта">Дельта</span> привязывается к сделке, а в самой сделке добавляется приход на сумму «Часы З × Ставка З» (числа берутся из сделки в CRM); сама дельта в «Сумму платежей» не входит. «Возврат залога» к сделке не привязывается. Приходы берутся из группы «ЗАЛОГИ 2.0» с <span id="since"></span>. Если менеджер не пояснил приход в группе, выберите признак вручную.</p>
+    <table class="c"><thead><tr><th>Дата</th><th>Сумма</th><th>Признак</th><th>Менеджер</th><th>Пояснение</th><th>Заказчик / исполнитель</th><th>Состояние</th><th>Действия</th></tr></thead><tbody id="rows"><tr><td colspan="8">Загрузка…</td></tr></tbody></table>
+    <div class="mini" id="info" style="margin-top:8px"></div>
+  </div>
+</div></div>
+
+<div class="ov" id="ov"><div class="dlg" id="dlg"></div></div>
+<div class="toast" id="toast"></div>
+<script>
+const BASE = "{{ base }}";
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const rub = n => (Math.round(Number(n) * 100) / 100).toLocaleString("ru-RU", {maximumFractionDigits: 2}) + " ₽";
+const api = p => BASE + "/payments/cash/api" + p;
+const STN = {new: "не привязана", binding: "привязывается…", partial: "нужна проверка", bound: "привязана"};
+let OPS = [], CURD = [], SELD = null, CURO = null, MODE = "live";
+function user() { return localStorage.getItem("payUser") || ""; }
+function ensureUser() { let n = user(); if (!n) { n = (prompt("Ваше имя (фамилия) — оно запишется в журнал:") || "").trim(); if (n) localStorage.setItem("payUser", n); } return n; }
+function toast(t, err) { const e = $("#toast"); e.textContent = t; e.className = "toast on" + (err ? " err" : ""); clearTimeout(toast.t); toast.t = setTimeout(() => e.className = "toast", 5500); }
+async function jget(u) { const r = await fetch(u, {credentials: "same-origin"}); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || ("Ошибка " + r.status)); return d; }
+async function jpost(u, b) { const r = await fetch(u, {method: "POST", headers: {"Content-Type": "application/json"}, credentials: "same-origin", body: JSON.stringify(b || {})}); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || ("Ошибка " + r.status)); return d; }
+const kcls = k => "k-" + String(k).split(" ")[0];
+
+async function load() {
+  const d = await jget(api("/ops")); OPS = d.rows; MODE = d.mode; $("#since").textContent = d.since.split("-").reverse().join(".");
+  $("#info").textContent = OPS.length ? `Операций: ${OPS.length}` : "Новых приходов из группы пока нет. Список пополняется автоматически каждые 10 минут.";
+  $("#rows").innerHTML = OPS.length ? OPS.map(row).join("") : '<tr><td colspan="8">Пока пусто.</td></tr>';
+  document.querySelectorAll("[data-act]").forEach(b => b.onclick = () => act(b.dataset.act, Number(b.dataset.id)));
+  document.querySelectorAll("[data-kind]").forEach(s => s.onchange = () => act("kind", Number(s.dataset.kind), s.value));
+}
+function row(o) {
+  const canBind = ["Оплата", "Залог", "Дельта"].includes(o.op_type) && o.status === "new" && MODE !== "off";
+  let b = "";
+  if (o.status === "bound" || o.status === "partial") b = `<button data-act="undo" data-id="${o.id}">Отменить привязку</button>` + (o.op_type === "Залог" && o.status === "bound" ? `<button data-act="offset" data-id="${o.id}">Зачесть залог в оплату</button>` : "");
+  else if (o.op_type === "Не определён") b = `<select data-kind="${o.id}"><option value="">Выбрать признак…</option><option>Оплата</option><option>Залог</option><option>Дельта</option><option>Возврат залога</option></select>`;
+  else if (canBind) b = `<button class="p" data-act="bind" data-id="${o.id}">Привязать к сделке</button>`;
+  else b = o.status === "binding" ? '<span class="mini">идёт привязка…</span>' : '<span class="mini">только отметка</span>';
+  const deal = (o.status === "bound" || o.status === "partial") && o.deal_id ? `<div class="mini">→ сделка №${esc(o.deal_number)} «${esc(o.deal_name)}»<br>${esc(o.deal_client)} ${o.bound_by ? "· " + esc(o.bound_by) : ""}</div>` : "";
+  return `<tr><td>${esc((o.received_at || "").slice(0, 16).replace("T", " "))}</td><td class="amt">${rub(o.amount)}</td>
+    <td><span class="tag ${kcls(o.op_type)}">${esc(o.op_type)}</span></td><td>${o.manager ? esc(o.manager) : '<span class="mini">не пояснил</span>'}</td><td>${esc(o.purpose)}</td><td>${esc(o.customer)}<div class="mini">${esc(o.executor)}</div></td>
+    <td><span class="tag st-${o.status}">${STN[o.status] || o.status}</span>${deal}${o.note ? `<div class="mini">${esc(o.note)}</div>` : ""}</td><td><div class="acts">${b}</div></td></tr>`;
+}
+async function act(a, id, arg) {
+  const o = OPS.find(x => x.id === id);
+  try {
+    if (a === "bind") return openBind(o);
+    if (a === "kind") { if (!arg) return; await jpost(api(`/${id}/kind`), {kind: arg, user: user()}); toast("Признак назначен"); }
+    if (a === "undo") { if (!confirm("Отменить привязку? Созданные в CRM платежи этой операции будут удалены.")) return; await jpost(api(`/${id}/undo`)); toast("Привязка отменена, платежи в CRM удалены"); }
+    if (a === "offset") { if (!confirm("Зачесть залог в оплату? Платёж войдёт в «Сумму платежей» сделки.")) return; await jpost(api(`/${id}/offset`)); toast("Залог зачтён в оплату"); }
+    await load();
+  } catch (e) { toast(e.message, true); await load().catch(() => {}); }
+}
+function openBind(o) {
+  CURO = o; SELD = null; CURD = [];
+  $("#dlg").innerHTML = `<h2>Привязать ${esc(o.op_type.toLowerCase())} ${rub(o.amount)} к сделке</h2>
+    <p class="sub">${esc(o.purpose)} · заказчик «${esc(o.customer)}»</p>
+    <div class="find"><input id="q" value="${esc(o.customer)}" placeholder="Название компании заказчика или ИНН"><button class="btn" id="go">Найти сделки</button></div>
+    <div id="dl"><div class="mini">Нажмите «Найти сделки».</div></div><div id="res"></div>
+    <div class="foot"><button class="btn" id="cancel">Закрыть</button><button class="btn pr" id="ok" disabled>Привязать</button></div>`;
+  $("#ov").classList.add("open");
+  $("#cancel").onclick = () => $("#ov").classList.remove("open");
+  $("#go").onclick = find; $("#q").onkeydown = e => { if (e.key === "Enter") find(); };
+  $("#ok").onclick = confirmBind; find();
+}
+async function find() {
+  const q = $("#q").value.trim(); $("#dl").innerHTML = '<div class="mini">Ищу…</div>';
+  try { const d = await jget(api("/deals?q=" + encodeURIComponent(q))); CURD = d.deals || [];
+    $("#dl").innerHTML = CURD.length ? CURD.map(dealHtml).join("") : `<div class="mini">${esc(d.note || "Сделок не найдено. Уточните название или введите ИНН.")}</div>`;
+    document.querySelectorAll(".deal").forEach(c => c.onclick = () => { SELD = CURD.find(x => x.id === c.dataset.d); document.querySelectorAll(".deal").forEach(x => x.classList.toggle("sel", x === c)); $("#ok").disabled = false; });
+  } catch (e) { $("#dl").innerHTML = `<div class="mini" style="color:#b3261e">${esc(e.message)}</div>`; }
+}
+function deltaPreview(d) {
+  if (!CURO || CURO.op_type !== "Дельта") return "";
+  if (!d.hours_z || !d.rate) return '<div class="m" style="color:#b3261e"><b>В сделке не заполнены «Часы З» или «Ставка З»: приход по дельте посчитать нельзя.</b></div>';
+  return `<div class="m"><b>В сделку добавится приход: ${d.hours_z} ч × ${rub(d.rate)} = ${rub(d.hours_z * d.rate)}</b></div>`;
+}
+function dealHtml(d) {
+  return `<div class="deal" data-d="${d.id}"><div><div class="t">${esc(d.name || "Без названия")} <span class="mini">№${esc(d.number)}</span></div>
+    <div class="m">${esc(d.stage || "—")}${d.manager ? " · менеджер " + esc(d.manager) : ""} · клиент ${esc(d.client || "—")}</div>${deltaPreview(d)}</div>
+    <div class="n"><b>${d.total ? rub(d.total) : "—"}</b><div class="mini">оплачено ${rub(d.paid)}</div></div></div>`;
+}
+async function confirmBind() {
+  const u = ensureUser(); if (!u || !SELD) return;
+  const btn = $("#ok"); btn.disabled = true; btn.textContent = "Привязываю…";
+  try {
+    const r = await jpost(api(`/${CURO.id}/bind`), {deal: SELD, user: u}); const e = r.effect, delta = CURO.op_type === "Дельта";
+    $("#res").innerHTML = `<div class="res"><b>Готово: привязано к сделке №${esc(SELD.number)} «${esc(SELD.name)}».</b><br>
+      ${delta ? `Дельта <b>${rub(CURO.amount)}</b> записана в сделку (в «Сумму платежей» не входит). Добавлен приход <b>${rub(e.delta_income)}</b> = ${e.hours_z} ч × ${rub(e.rate_z)} (Часы З × Ставка З).`
+        : `Создан платёж <b>${rub(CURO.amount)}</b> наличными, признак <b>${esc(CURO.op_type)}</b>.`}<br>
+      «Сумма платежей» сделки: было <b>${rub(e.paid_before)}</b> → станет <b>${rub(e.paid_after)}</b>${e.deal_total ? ` из ${rub(e.deal_total)}` : ""} (пересчёт в CRM займёт несколько секунд).
+      ${e.paid_after > (e.deal_total || Infinity) + 0.005 ? '<br><b style="color:#b3261e">Внимание: оплат теперь больше суммы сделки.</b>' : ""}
+      ${e.counts_as_payment ? "" : "<br><b>Залог в оплату сделки не входит</b>, пока его не зачтут (кнопка «Зачесть залог в оплату»)."}</div>`;
+    btn.textContent = "Готово"; $("#cancel").textContent = "Закрыть"; await load();
+  } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = "Привязать"; await load().catch(() => {}); }
+}
+$("#ov").onclick = e => { if (e.target.id === "ov") $("#ov").classList.remove("open"); };
+load().catch(e => toast(e.message, true));
+</script>
+</body>
+</html>

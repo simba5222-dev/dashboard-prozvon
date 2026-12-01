@@ -5,3 +5,12 @@ __pycache__/
 data/
 .pytest_cache/
 .claude/current-task.md
+
+# временное и тяжёлые выгрузки (не коммитим; 01.12.2026)
+_tmp_*
+scripts/_*
+*.tar.gz
+scripts/contacts-recovery/
+scripts/sibiryakov-import/
+scripts/mail-audit/
+docs/*.xlsx

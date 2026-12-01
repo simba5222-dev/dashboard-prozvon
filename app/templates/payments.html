@@ -10,21 +10,14 @@
 <body>
 <div class="nav">
   <div class="logo">ТЕХНО<small>РЕСУРС</small></div>
-  <a href="https://app.synergycrm.ru/" target="_blank" rel="noopener">Заявки</a>
-  <a href="https://app.synergycrm.ru/" target="_blank" rel="noopener">Сделки</a>
-  <a href="https://app.synergycrm.ru/" target="_blank" rel="noopener">Контакты</a>
-  <a href="https://app.synergycrm.ru/" target="_blank" rel="noopener">Компании</a>
-  <a href="https://app.synergycrm.ru/" target="_blank" rel="noopener">Задачи</a>
-  <a href="https://app.synergycrm.ru/" target="_blank" rel="noopener">Транспорт</a>
   <a class="on" href="#">Финансы</a>
-  <span class="dots">···</span>
   <span class="sp"></span>
   <span class="who" id="who" title="Нажмите, чтобы сменить имя">Ваше имя</span>
 </div>
 
 <div class="page"><div class="panel">
   <div class="bar">
-    <div class="sections"><a class="on" href="{{ base }}/payments">Платежи</a><a href="{{ base }}/payments/invoices">Счета</a></div>
+    <div class="sections"><a class="on" href="{{ base }}/payments">Платежи</a><a href="{{ base }}/payments/invoices">Счета</a><a href="{{ base }}/payments/cash">Наличные</a></div>
     <div class="views" id="views">
       <button class="view on" data-tab="wait">Ждут разноски<span class="n" id="n-wait">0</span></button>
       <button class="view" data-tab="clarify">Нужно уточнить<span class="n" id="n-clarify">0</span></button>
@@ -436,6 +429,19 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") { closeModal
 $("#who").textContent = user() || "Ваше имя";
 load();
 setInterval(() => { if (!CUR && !$("#modal").classList.contains("open")) load(); }, 90000);
+</script>
+<script>
+/* значок «кто вошёл · Выйти»: работает только там, где есть страница входа (/login/me); на прежнем адресе молча ничего не делает */
+(function () {
+  fetch("/login/me", {credentials: "same-origin", cache: "no-store"}).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+    if (!d || !d.user) return;
+    var a = document.createElement("div");
+    a.style.cssText = "position:fixed;right:max(12px,env(safe-area-inset-right,0px));bottom:max(12px,env(safe-area-inset-bottom,0px));z-index:50;background:rgba(30,26,22,.86);color:#fff;font:13px/1.2 system-ui,sans-serif;padding:7px 12px;border-radius:999px;box-shadow:0 2px 10px rgba(0,0,0,.25)";
+    a.innerHTML = '<span></span> · <a href="/logout" style="color:#ffb27a;text-decoration:none;font-weight:600">Выйти</a>';
+    a.firstChild.textContent = d.user;
+    document.body.appendChild(a);
+  }).catch(function () {});
+})();
 </script>
 </body>
 </html>

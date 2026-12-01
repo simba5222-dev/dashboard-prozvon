@@ -10,6 +10,8 @@
 | sales_manager_crm_v2_kb.docx | Инструкция менеджеру продаж — Работа в CRM (версия 2 по базе знаний) |
 | tkachevin_call_plan.docx | Инструкция Ткачевину — План звонков |
 | crm_request_invoice_button.docx | Кнопка «Запросить Счет» в сделке (CRM; Mac: Документы/Инструкции/СРМ) |
+| uat_zp_defense.docx / .pdf | УАТ-Тест, CRM, дашборд и 1С — инструкция для защиты (Mac: Документы/Инструкции/УАТ-Тест и расчёт ЗП; сборка — sources/uat/build.js, `npm i docx`, затем `node build.js out.docx`) |
+| invoice_request_manager_v2.docx / .pdf | Инструкция менеджеру — Запрос счёта из CRM, версия 2 от 30.11.2026 (Mac: Документы/Инструкции/СРМ; сборка — sources/invoice/invoice_mgr.js, примеры сообщений MAX — mock.py) |
 | training_listening.docx | Прослушка звонков и обучение сервиса (Mac: Документы/Инструкции/Обучение сервиса) |
 
 Сборка docx: `NODE_PATH=<папка с docx-js> node sources/crm2.js` (docx-js ставится `npm i docx`), PDF — `soffice --headless --convert-to pdf`.

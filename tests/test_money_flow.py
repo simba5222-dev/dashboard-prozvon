@@ -344,3 +344,83 @@ def test_no_unclosed_fetchone_left_in_payments_module():
     src = (Path(pu.__file__)).read_text(encoding="utf-8")
     bad = [i + 1 for i, line in enumerate(src.splitlines()) if re.search(r"conn\.execute\(.*\)\.fetchone\(\)", line)]
     assert not bad, f"fetchone() без закрытия курсора в строках {bad}: используйте _one(conn, ...)"
+
+
+# ───────────── фоновый «хвост» разноса (30.11.2026: помощник не должен ждать пересчёта) ─────────────
+
+@pytest.fixture()
+def async_env(env, monkeypatch):
+    started = []
+
+    class Stub:                       # поток не запускаем: хвост запустит сам тест, так результат детерминирован
+        def __init__(self, target=None, args=(), **kw):
+            started.append((target, args))
+
+        def start(self):
+            pass
+    monkeypatch.setattr(pu.threading, "Thread", Stub)
+    env.settings.pay_post_async = True
+    env.started = started
+    return env
+
+
+def test_async_allocation_answers_before_recount_and_tail_finishes_it(async_env):
+    env = async_env
+    env.add_payment("1", 100000)
+    res = alloc(env, "1", [part("D1", 100000)])
+    assert res["async"] and res["paid"] == {}
+    # главное сделано сразу: платёж проведён и привязан
+    assert env.payments["1"]["rel"]["deal"] == "D1" and env.payments["1"]["attributes"]["status"] == "executed"
+    # а пересчёт суммы сделки ещё не выполнен: он в очереди
+    assert pu.FIELD_PAID not in env.deals["D1"]["attributes"]["customs"]
+    conn = pu._db(env.settings)
+    rows = conn.execute("SELECT id, done, payload FROM pay_post").fetchall()
+    assert len(rows) == 1 and rows[0]["done"] == 0 and "D1" in rows[0]["payload"]
+    pu._run_post(env.settings, rows[0]["id"])
+    assert env.deals["D1"]["attributes"]["customs"][pu.FIELD_PAID] == 100000
+    assert pu._db(env.settings).execute("SELECT done FROM pay_post").fetchone()["done"] == 1
+
+
+def test_tail_is_not_run_twice_and_unfinished_tail_is_resumed(async_env):
+    env = async_env
+    env.add_payment("1", 100000)
+    alloc(env, "1", [part("D1", 100000)])
+    rid = pu._db(env.settings).execute("SELECT id FROM pay_post").fetchone()["id"]
+    pu._run_post(env.settings, rid)
+    n_before = len(env.log)
+    pu._run_post(env.settings, rid)                      # уже выполнен — второй раз ничего не делаем
+    assert len(env.log) == n_before
+    conn = pu._db(env.settings)                          # «сервис перезапустили посреди хвоста»: строка осталась недоделанной
+    conn.execute("UPDATE pay_post SET done=0, created='2000-01-01T00:00:00'")
+    conn.commit()
+    env.started.clear()
+    pu.resume_post(env.settings)
+    assert env.started and env.started[0][1] == (env.settings, rid)
+
+
+def test_tail_failure_is_remembered_not_lost(async_env):
+    env = async_env
+    env.add_payment("1", 100000)
+    alloc(env, "1", [part("D1", 100000)])
+    rid = pu._db(env.settings).execute("SELECT id FROM pay_post").fetchone()["id"]
+    env.fail = lambda op, path, body: (_ for _ in ()).throw(status_error(500)) if op == "PATCH" and path.startswith("deals/") else None
+    pu._run_post(env.settings, rid)
+    row = pu._db(env.settings).execute("SELECT done, error FROM pay_post").fetchone()
+    assert row["done"] == 1 and "сумма сделки D1" in (row["error"] or "")      # платёж не пострадал, ошибку видно, таймер досчитает
+    assert env.payments["1"]["rel"]["deal"] == "D1"
+
+
+def test_async_undo_restores_payment_at_once_and_recounts_in_tail(async_env):
+    env = async_env
+    env.add_payment("1", 100000)
+    alloc(env, "1", [part("D1", 60000), part("D2", 40000)])
+    for r in pu._db(env.settings).execute("SELECT id FROM pay_post").fetchall():
+        pu._run_post(env.settings, r["id"])
+    assert env.deals["D1"]["attributes"]["customs"][pu.FIELD_PAID] == 60000
+    res = pu._undo(env.settings, "1", {"user": "Бухгалтер"})
+    assert res["ok"] and res["async"]
+    assert env.payments["1"]["attributes"]["status"] == "not_executed" and env.payments["1"]["rel"]["deal"] is None and len(env.payments) == 1
+    assert env.deals["D1"]["attributes"]["customs"][pu.FIELD_PAID] == 60000          # пересчёт ещё в очереди
+    for r in pu._db(env.settings).execute("SELECT id FROM pay_post WHERE done=0").fetchall():
+        pu._run_post(env.settings, r["id"])
+    assert env.deals["D1"]["attributes"]["customs"][pu.FIELD_PAID] == 0 and env.deals["D2"]["attributes"]["customs"][pu.FIELD_PAID] == 0

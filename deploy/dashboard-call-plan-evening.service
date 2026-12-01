@@ -1,0 +1,13 @@
+[Unit]
+Description=Дашборд: вечерняя сверка плана звонков Ткачевина, итог в группу MAX «Личный помощник»
+After=network-online.target
+OnFailure=dashboard-call-plan-evening-alert.service
+
+[Service]
+Type=oneshot
+User=claude
+Group=claude
+UMask=0002
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/.venv/bin/python /home/claude/dashboard/scripts/call_plan_evening.py --apply
+TimeoutStartSec=10min

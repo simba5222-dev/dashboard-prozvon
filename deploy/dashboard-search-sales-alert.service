@@ -1,0 +1,8 @@
+[Unit]
+Description=Сторож: разбор звонков менеджеров продаж по поиску техники не отработал
+
+[Service]
+Type=oneshot
+User=claude
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/.venv/bin/python /home/claude/dashboard/scripts/notify_telegram.py "Разбор звонков менеджеров по поиску техники не отработал (dashboard-search-sales). Смотреть: journalctl -u dashboard-search-sales"

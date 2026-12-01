@@ -1,0 +1,553 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>УАТ-Тест</title>
+<style>
+:root{--bg:#f3f5f9;--card:#fff;--fg:#17202e;--mut:#5f6c80;--line:#dbe1ea;--line2:#eef1f6;--acc:#1d5fd6;--accbg:#e8f0fe;--warn:#a04a00;--warnbg:#fff1dc;--err:#b42318;--errbg:#fde8e6;--ok:#0b6b3f;--okbg:#e3f5ea;--shadow:0 1px 2px rgba(20,30,50,.06),0 4px 14px rgba(20,30,50,.05)}
+@media (prefers-color-scheme:dark){:root{--bg:#10151c;--card:#19202a;--fg:#e8edf4;--mut:#9aa7b8;--line:#2b3441;--line2:#222b36;--acc:#6aa5ff;--accbg:#1c2c47;--warn:#f5b461;--warnbg:#3a2c14;--err:#ff8f86;--errbg:#3c1d1b;--ok:#74d9a6;--okbg:#14301f;--shadow:none}}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+h1{font-size:18px;margin:0;font-weight:700}h2{font-size:20px;margin:0 0 4px}h3{font-size:15px;margin:0 0 8px}
+.top{position:sticky;top:0;z-index:30;background:var(--card);border-bottom:1px solid var(--line);box-shadow:var(--shadow)}
+.top .in{max-width:1680px;margin:0 auto;padding:10px 16px;display:flex;gap:12px 18px;align-items:center;flex-wrap:wrap}
+.top .sp{flex:1}
+.pill{display:inline-flex;align-items:center;gap:6px;background:var(--warnbg);color:var(--warn);border-radius:99px;padding:3px 10px;font-size:12px;font-weight:600}
+.fld{display:flex;align-items:center;gap:6px;color:var(--mut);font-size:13px}
+.layout{display:grid;grid-template-columns:236px minmax(0,1fr);gap:18px;max-width:1680px;margin:0 auto;padding:16px}
+.side{position:sticky;top:68px;align-self:start;max-height:calc(100vh - 84px);overflow:auto}
+.ng{margin:0 0 14px}.ng .gt{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:0 0 4px 10px;font-weight:700}
+.ni{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:0;background:none;color:var(--fg);padding:8px 10px;border-radius:8px;cursor:pointer;font:inherit}
+.ni:hover{background:var(--line2)}.ni.on{background:var(--accbg);color:var(--acc);font-weight:600}
+.ni .nn{flex:none;width:22px;height:22px;border-radius:50%;border:1.5px solid var(--line);display:grid;place-items:center;font-size:12px;color:var(--mut)}
+.ni.on .nn{background:var(--acc);border-color:var(--acc);color:#fff}
+.ni .bd{margin-left:auto;font-size:12px;border-radius:99px;padding:0 7px;background:var(--errbg);color:var(--err);font-weight:600}
+.ni .bd.w{background:var(--warnbg);color:var(--warn)}
+.main{min-width:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:0 0 14px;box-shadow:var(--shadow)}
+.card>h3:first-child{margin-top:0}
+.help{color:var(--mut);font-size:13px;margin:2px 0 10px}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(250px,1fr))}
+.step{border:1px solid var(--line);border-left:5px solid var(--line);border-radius:10px;padding:12px 14px;background:var(--card);cursor:pointer}
+.step:hover{border-color:var(--acc)}.step .big{font-size:24px;font-weight:700;line-height:1.1}
+.step.ok{border-left-color:var(--ok)}.step.warn{border-left-color:#e08a00}.step.bad{border-left-color:var(--err)}
+.bar{height:6px;background:var(--line2);border-radius:99px;overflow:hidden;margin:8px 0 4px}.bar i{display:block;height:100%;background:var(--ok)}
+.chain{display:flex;gap:0;flex-wrap:wrap}
+.chain .c{flex:1 1 150px;position:relative;padding:10px 12px;background:var(--line2);margin:0 6px 6px 0;border-radius:8px}
+.chain .c b{display:block;font-size:13px}.chain .c span{font-size:12px;color:var(--mut)}
+table{border-collapse:collapse;width:100%}th,td{padding:8px 10px;border-bottom:1px solid var(--line2);text-align:left;vertical-align:top}
+th{color:var(--mut);font-weight:600;font-size:12px;white-space:nowrap;background:var(--card)}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.scroll{overflow-x:auto}tbody tr.cl{cursor:pointer}tbody tr.cl:hover td{background:var(--line2)}
+tr.tot td{font-weight:700;border-top:2px solid var(--line);background:var(--line2)}
+input,select,textarea{font:inherit;padding:6px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
+button.b,a.b{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:7px 14px;cursor:pointer;text-decoration:none;font:inherit;display:inline-block}
+button.b.sec{background:var(--accbg);color:var(--acc)}button.b.bad{background:var(--err)}
+button.l{background:none;border:0;color:var(--acc);cursor:pointer;padding:0;font:inherit}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
+.tag{display:inline-block;padding:1px 9px;border-radius:99px;font-size:12px;font-weight:600;white-space:nowrap}
+.t-err{background:var(--errbg);color:var(--err)}.t-ok{background:var(--okbg);color:var(--ok)}.t-w{background:var(--warnbg);color:var(--warn)}.t-n{background:var(--line2);color:var(--mut)}
+.mut{color:var(--mut)}.err{color:var(--err)}.msg{margin:6px 0;min-height:18px}
+.chips{display:flex;gap:3px;flex-wrap:wrap}.chip{font-size:11px;font-weight:700;padding:1px 6px;border-radius:5px;white-space:nowrap}
+.chip.ok{background:var(--okbg);color:var(--ok)}.chip.warn{background:var(--warnbg);color:var(--warn)}.chip.bad{background:var(--errbg);color:var(--err)}.chip.na{background:var(--line2);color:var(--mut)}
+.ov{position:fixed;inset:0;background:rgba(10,15,25,.45);z-index:40}
+.dr{position:fixed;top:0;right:0;bottom:0;width:min(780px,100vw);background:var(--bg);z-index:41;overflow:auto;box-shadow:-8px 0 30px rgba(0,0,0,.25)}
+.dr .hd{position:sticky;top:0;background:var(--card);border-bottom:1px solid var(--line);padding:12px 16px;display:flex;gap:10px;align-items:flex-start;z-index:2}
+.dr .bd2{padding:14px 16px}
+.ck{display:flex;gap:10px;padding:9px 0;border-bottom:1px solid var(--line2);align-items:flex-start}.ck:last-child{border:0}
+.ck .ic{flex:none;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:14px}
+.ck.ok .ic{background:var(--okbg);color:var(--ok)}.ck.warn .ic{background:var(--warnbg);color:var(--warn)}.ck.bad .ic{background:var(--errbg);color:var(--err)}.ck.na .ic{background:var(--line2);color:var(--mut)}
+.sec{margin:0 0 12px}.sec>.t{font-weight:700;margin:0 0 6px;display:flex;gap:8px;align-items:center}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 14px}.kv dt{color:var(--mut)}.kv dd{margin:0}
+details.card summary{cursor:pointer;font-weight:600}
+@media (max-width:980px){.layout{grid-template-columns:1fr}.side{position:static;max-height:none;display:flex;gap:10px;flex-wrap:wrap}.ng{margin:0}}
+</style>
+</head>
+<body>
+<div class="top"><div class="in">
+  <h1>УАТ-Тест <span class="mut" style="font-weight:400">· расчёт сдельной оплаты менеджеров</span></h1>
+  <span class="pill" title="Сделки читаются из CRM, ставки и доли хранятся только здесь. В CRM и в УАТ ничего не записывается. Все цифры предварительные.">⚠ Тестовый режим</span>
+  <span class="sp"></span>
+  <label class="fld">Месяц <select id="msel" onchange="M=this.value;load()"></select></label>
+  <span id="fresh" class="pill" style="background:var(--line2);color:var(--mut)" title="Когда последний раз подгружались реализации, поступления и документы исполнителей из 1С">Данные 1С: …</span>
+  <span id="me" class="fld"></span>
+  <label class="fld" id="whobox" style="display:none" title="Имя попадает в журнал и в отметки финотдела (локальный вход без логина)">Ваше имя <input id="who" placeholder="например, Александр" style="width:150px"></label>
+  <a class="b sec" id="xl" href="#" style="padding:7px 12px" title="Ведомость и реестр сделок месяца в Excel">⬇ Excel</a>
+</div></div>
+<div class="layout">
+  <nav class="side" id="nav"></nav>
+  <main class="main" id="view"></main>
+</div>
+<div id="drawer"></div>
+<script>
+const BASE = "{{ base }}";
+let S = null, L = null, M = "", TAB = "home", OPEN = null, DRAW = null, EXS = null, ME = null;
+const NAV = [
+ ["Работа с месяцем", [["home","Сводка месяца"],["led","Сделки месяца",1],["exd","Документы и оплаты",2],["rev","Проверка финотдела",3],["pay","Ведомость ЗП",4]]],
+ ["Анализ", [["an","Оценка аналитика"],["cmp","Сверка с Excel"]]],
+ ["Настройки", [["deals","Загрузка сделок"],["mgr","Ставки менеджеров"],["cz","Централизованные заказчики"],["tax","Налог на прибыль"]]],
+ ["Справка", [["rules","Правила и допущения"],["log","Журнал изменений"]]]];
+const $ = s => document.querySelector(s);
+function toast(msg, bad){
+  let t = document.getElementById("toast"); if(!t){ t = document.createElement("div"); t.id = "toast"; t.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:60;max-width:420px;padding:12px 16px;border-radius:10px;font-weight:600;box-shadow:0 6px 24px rgba(0,0,0,.25)"; document.body.appendChild(t); }
+  t.style.background = bad ? "var(--err)" : "var(--ok)"; t.style.color = "#fff"; t.textContent = msg; t.style.display = "block";
+  clearTimeout(t._h); t._h = setTimeout(()=>{ t.style.display = "none"; }, 6000);
+  if(bad && /имя/i.test(msg)){ const w = document.getElementById("who"); w.focus(); w.style.outline = "3px solid var(--err)"; setTimeout(()=>{ w.style.outline = ""; }, 4000); }
+}
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const money = x => x == null ? "—" : Number(x).toLocaleString("ru-RU",{minimumFractionDigits:2,maximumFractionDigits:2});
+const who = () => { if(ME && !ME.local) return ME.name; const v = $("#who").value.trim(); try{localStorage.setItem("uat_who", v)}catch(e){}; return v; };
+try{ $("#who").value = localStorage.getItem("uat_who") || "" }catch(e){}
+async function api(path, body){
+  const r = await fetch(BASE + "/uat-test/api/" + path, body ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)} : {});
+  const j = await r.json().catch(()=>({ok:false,error:"ошибка ответа"}));
+  if(!r.ok && !j.error) j.error = (typeof j.detail === "string" ? j.detail : "ошибка " + r.status);
+  return j;
+}
+async function load(){
+  ME = await api("me");
+  if(!ME || ME.error || ME.role === undefined) ME = {local:true, can_write:true, role:"owner", role_name:"", name:"", users:[]};
+  S = await api("state"); L = await api("ledger?month="+encodeURIComponent(M)); M = L.month;
+  try{ EXS = await api("exec-docs?month="+encodeURIComponent(M)); }catch(e){ EXS = null; }
+  render();
+}
+function render(){
+  $("#msel").innerHTML = L.months.map(m => `<option ${m===M?'selected':''}>${m}</option>`).join("");
+  $("#xl").href = BASE + "/uat-test/api/export.xlsx?month=" + M;
+  const todo = L.rows.filter(r => r.status==="review" || r.status==="blocked" || (r.review && r.review.status==="question")).length;
+  const bad = L.rows.filter(r => r.status==="blocked").length;
+  const exq = EXS && EXS.exceptions ? EXS.exceptions.filter(e=>!e.info).length : 0;
+  const badge = {led: bad?[bad,""]:null, exd: exq?[exq,"w"]:null, rev: todo?[todo,"w"]:null};
+  $("#nav").innerHTML = NAV.map(([g,items]) => `<div class="ng"><div class="gt">${g}</div>` + items.map(([k,t,n]) =>
+    `<button class="ni ${k===TAB?'on':''}" onclick="go('${k}')">${n?`<span class="nn">${n}</span>`:''}${t}${badge[k]?`<span class="bd ${badge[k][1]}">${badge[k][0]}</span>`:''}</button>`).join("") + `</div>`).join("");
+  ({home:vHome, pay:vPay, led:vLed, an:vAn, rev:vRev, exd:vExd, cmp:vCmp, deals:vDeals, mgr:vMgr, cz:vCz, tax:vTax, log:vLog, rules:vRules})[TAB]();
+  drawDrawer();
+  drawIdentity();
+}
+const WRITE_FN = /(review|signoff|saveShares|saveDealNo|addRec|delRec|addDeals|seed|rm|addPerson)\(/;
+function lockUI(){
+  document.querySelectorAll("#view button[onclick], #drawer button[onclick]").forEach(b => { if(WRITE_FN.test(b.getAttribute("onclick"))){ b.disabled = true; b.title = "Нет права менять данные расчёта"; b.style.opacity = ".45"; b.style.cursor = "not-allowed"; } });
+  document.querySelectorAll("#view input, #view select, #drawer input, #drawer select").forEach(i => {      // фильтры и поиск остаются рабочими
+    const h = (i.getAttribute("oninput") || "") + (i.getAttribute("onchange") || "");
+    if(!/FL\.|M=/.test(h)) i.disabled = true;
+  });
+}
+function drawIdentity(){
+  if(!ME) return;
+  $("#whobox").style.display = ME.local ? "" : "none";
+  $("#me").innerHTML = ME.local ? "" : `Вы: <b style="color:var(--fg)">${esc(ME.name)}</b> <span class="tag ${ME.can_write?'t-ok':'t-w'}">${esc(ME.role_name)}</span>`;
+  const f = $("#fresh");
+  if(ME.onec_loaded_at){
+    const t = new Date(ME.onec_loaded_at.replace(" ","T")), age = (Date.now() - t.getTime())/60000;
+    const hhmm = ME.onec_loaded_at.slice(11,16), day = ME.onec_loaded_at.slice(0,10) === new Date().toISOString().slice(0,10) ? "сегодня" : ME.onec_loaded_at.slice(5,10).split("-").reverse().join(".");
+    f.textContent = `Данные 1С: ${day} ${hhmm}`;
+    f.style.background = age > 180 ? "var(--errbg)" : age > 90 ? "var(--warnbg)" : "var(--okbg)"; f.style.color = age > 180 ? "var(--err)" : age > 90 ? "var(--warn)" : "var(--ok)";
+    f.title = age > 90 ? "Данные 1С давно не обновлялись — проверьте таймер dashboard-uat-1c" : "Реализации, поступления и документы исполнителей обновляются автоматически раз в 30 минут";
+  } else { f.textContent = "Данные 1С: не загружались"; f.style.background = "var(--errbg)"; f.style.color = "var(--err)"; }
+  if(ME.can_write === false) lockUI();           // только явное «нет права»; сбой запроса кнопки не гасит (права всё равно проверяет сервер)
+}
+function go(k){ TAB = k; DRAW = null; window.scrollTo(0,0); render(); }
+document.addEventListener("keydown", e => { if(e.key==="Escape" && DRAW){ DRAW=null; drawDrawer(); } });
+const nameOf = id => (S.people.find(p => p.id === String(id)) || {}).name || ("пользователь " + id);
+const optsPeople = () => S.people.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+
+
+/* ---------- общее ---------- */
+const ST = {payable:["к выплате","t-ok"], review:["на проверке","t-w"], carry:["перенос","t-w"], blocked:["заблокирован","t-err"]};
+const stTag = s => `<span class="tag ${ST[s][1]}">${ST[s][0]}</span>`;
+const sums = (a,k) => a.reduce((x,r)=>x+(r[k]||0),0);
+function monthBar(){ return ""; }
+const hd = (cols) => `<tr>${cols.map(c => `<th class="${c[1]||''}">${c[0]}</th>`).join("")}</tr>`;
+
+/* ---------- ведомость ЗП ---------- */
+function vPay(){
+  if(!L.rows.length){ $("#view").innerHTML = '<div class="card mut">Нет данных за месяц.</div>'; return; }
+  const P = L.payroll;
+  const tot = {deals:0,delta:0,accrued:0,payable:0,review:0,carry:0,pay:0,paid:0};
+  let h = `<h2>Ведомость ЗП за ${M}</h2><div class="help">Шаг 4. Итог месяца по каждому менеджеру. Сначала смотрим, сколько начислено по сделкам и какая часть уже проверена финотделом («к выплате»), затем — что получает менеджер на руки вместе с окладом и корректировками. Подтверждение ведомости ставится, когда по менеджеру не осталось непроверенных сделок.</div>
+  <div class="card scroll"><h3>1. Начислено по сделкам</h3><div class="help">«К выплате» — только проверенные сделки без причин переноса. «На проверке» ждёт отметки финотдела. «Перенос» — нет оплаты, реализации или документа исполнителя: выплатится в следующих месяцах.</div>
+  <table><thead>${hd([["Менеджер"],["Сделок","n"],["Дельта","n"],["Начислено","n"],["К выплате","n"],["На проверке","n"],["Перенос","n"],["Ведомость"]])}</thead><tbody>`;
+  for(const m of P){
+    const so = m.signoff;
+    for(const k of ["deals","delta","accrued","payable","review","carry"]) tot[k]+=m[k];
+    const btn = so ? (so.stale ? `<span class="tag t-err" title="После подтверждения изменились начисления или статусы сделок">⚠ изменилось после подтверждения</span> <button class="l" onclick="signoff('${m.manager_id}',true)">снять</button>` : `<span class="tag t-ok">✓ ${esc(so.who)}, ${so.ts}</span> <button class="l" onclick="signoff('${m.manager_id}',true)">снять</button>`)
+      : `<button class="b" style="padding:5px 12px;white-space:nowrap" onclick="signoff('${m.manager_id}')">Подтвердить</button>`;
+    h += `<tr><td><b>${esc(m.name)}</b></td><td class="n">${m.deals}</td><td class="n">${money(m.delta)}</td><td class="n"><b>${money(m.accrued)}</b></td>
+      <td class="n" style="color:var(--ok)"><b>${money(m.payable)}</b></td><td class="n" style="color:var(--warn)">${money(m.review)}</td><td class="n mut">${money(m.carry)}</td><td>${btn}</td></tr>`;
+  }
+  h += `<tr class="tot"><td>Итого</td><td class="n">${tot.deals}</td><td class="n">${money(tot.delta)}</td><td class="n">${money(tot.accrued)}</td><td class="n">${money(tot.payable)}</td><td class="n">${money(tot.review)}</td><td class="n">${money(tot.carry)}</td><td></td></tr></tbody></table><div class="msg" id="pm"></div></div>`;
+  h += `<div class="card scroll"><h3>2. К выдаче на руки</h3><div class="help">Оклад, премия, прочие начисления, корректировка на дебиторскую задолженность и «выдано» пока берутся из файлов Excel: отдельной формы ввода ещё нет. Последний столбец — цифра из вашего файла, чтобы сверить.</div>
+  <table><thead>${hd([["Менеджер"],["Оклад","n"],["Премия","n"],["Прочие","n"],["Корр. на ДЗ","n"],["Штрафы","n"],["К выдаче (по начисленному)","n"],["К выдаче (по проверенному)","n"],["Выдано","n"],["Excel: к выдаче","n"]])}</thead><tbody>`;
+  for(const m of P){
+    if(!m.extras){ h += `<tr><td>${esc(m.name)}</td><td colspan="9" class="mut">данных из Excel нет</td></tr>`; continue; }
+    const e = m.extras;
+    h += `<tr><td><b>${esc(m.name)}</b></td>` + ["Оклад","Премия","Прочие начисления","Корректировка на ДЗ","Штрафы"].map(k=>`<td class="n">${money(e[k])}</td>`).join("") +
+      `<td class="n"><b>${money(e["К выдаче по начисленному"])}</b></td><td class="n" style="color:var(--ok)"><b>${money(e["К выдаче по проверенному"])}</b></td><td class="n">${money(e["Выдано"])}</td><td class="n mut">${money(e["Excel: итого к выдаче"])}</td></tr>`;
+  }
+  $("#view").innerHTML = h + `</tbody></table></div>`;
+}
+async function signoff(mid, clear){
+  const r = await api("signoff",{month:M,manager_id:mid,who:who(),clear:!!clear});
+  if(r.ok){ toast(clear ? "Подтверждение снято" : "Ведомость подтверждена"); load(); } else { toast(r.error, true); $("#pm").innerHTML = `<span class="err">${esc(r.error)}</span>`; }
+}
+
+/* ---------- реестр сделок ---------- */
+const CHK = {ok:"✓", warn:"!", bad:"✗", na:"–"};
+/* Пять проверок по сделке — основа и таблицы, и карточки: так видно, что мешает выплате */
+function checks(r){
+  const o = r.onec, a = r.exec_auto, xl = r.source==="excel", out = [];
+  const noReal = !r.realiz_no || /^(нет|-)$/i.test(String(r.realiz_no).trim());
+  if(noReal) out.push({k:"real", l:"Реализация", s:"bad", t:"Реализации нет", d:"Номер реализации не указан — сделка уходит в перенос."});
+  else if(o && o.found===false) out.push({k:"real", l:"Реализация", s:"warn", t:"Не подтверждена в 1С", d:`Номер ${r.realiz_no} указан, но в 1С ${o.note||"документ не найден"}.`});
+  else if(o && o.found && !o.posted) out.push({k:"real", l:"Реализация", s:"bad", t:"Не проведена в 1С", d:`Документ ${o.number} в 1С есть, но не проведён.`});
+  else out.push({k:"real", l:"Реализация", s:"ok", t:`№ ${r.realiz_no}`, d: o&&o.found ? `1С: от ${o.date}, ${money(o.amount)}, проведена.` : `Номер указан ${xl?"в Excel":"в CRM"}, в 1С не сверялся.`});
+  if(r.pay_state==="paid"){
+    const lag = o && o.found && o.paid < (o.amount||0)-1;
+    out.push({k:"pay", l:"Оплата", s: lag?"warn":"ok", t: lag?"Оплачено, но 1С не подтверждает":"Заказчик оплатил",
+      d: lag ? `В расчёте оплачено, а поступлений в 1С по реализации ${money(o.paid)} из ${money(o.amount)}.` : (o&&o.found&&o.receipts.length ? `1С: поступило ${money(o.paid)}.` : (xl?"Отмечено «Оплачено» в Excel.":"Платежи сделки в CRM покрывают сумму."))});
+  } else if(r.pay_state==="partial") out.push({k:"pay", l:"Оплата", s:"warn", t:"Оплата неполная", d:`Оплачено ${money(r.paid)} из ${money(r.sum_z)}.`});
+  else out.push({k:"pay", l:"Оплата", s:"bad", t:"Оплаты нет", d:"Нет поступления от заказчика — сделка уходит в перенос."});
+  const noExec = !r.exec_inn || r.exec_inn==="-" || /нет|комисс|наша/i.test(r.exec_name||"") && !(r.sum_i>0);
+  if(noExec) out.push({k:"doc", l:"Док. исполнителя", s:"na", t:"Не требуется", d:"Исполнитель не указан или расходов по сделке нет."});
+  else if(a && a.status==="amount_mismatch") out.push({k:"doc", l:"Док. исполнителя", s:"bad", t:"Сумма не сходится", d:`В 1С есть документ ${a.doc.number} на ${money(a.doc.amount)}, в сделке ${money(r.sum_i)}.`});
+  else if(a && a.confidence==="weak") out.push({k:"doc", l:"Док. исполнителя", s:"warn", t:"Нужно подтвердить", d:`Подходит несколько документов, выбран ${a.doc.number} от ${a.doc.date}.`});
+  else if(a && a.doc) out.push({k:"doc", l:"Док. исполнителя", s:"ok", t:a.doc.number, d:`Найден в 1С: от ${a.doc.date}, ${money(a.doc.amount)}${r.exec_doc?"; совпадает с номером из Excel":" (привязан автоматически)"}.`});
+  else if(r.exec_doc && !/^(нет|-)$/i.test(r.exec_doc)) out.push({k:"doc", l:"Док. исполнителя", s:"ok", t:r.exec_doc, d:"Номер указан, в 1С не проверялся."});
+  else out.push({k:"doc", l:"Док. исполнителя", s:"bad", t:"Документа нет", d:"Исполнитель не принёс документ — сделка уходит в перенос."});
+  out.push(r.errors.length ? {k:"calc", l:"Расчёт", s:"bad", t:"Заблокирован", d:r.errors[0]} : {k:"calc", l:"Расчёт", s:"ok", t:`Дельта ${money(r.delta)}`, d:`ЗП менеджеров по сделке: ${money(r.total_zp)}.`});
+  const rv = r.review;
+  out.push(rv && r.review_stale ? {k:"fin", l:"Финотдел", s:"warn", t:"Проверка устарела", d:`${rv.who} проверил(а) ${rv.ts}, но после этого данные сделки изменились. Проверьте заново.`} : rv ? (rv.status==="ok" ? {k:"fin", l:"Финотдел", s:"ok", t:"Проверено", d:`${rv.who}, ${rv.ts}`} : {k:"fin", l:"Финотдел", s:"bad", t:"Вопрос", d:`${rv.who}: ${rv.comment||""}`}) : {k:"fin", l:"Финотдел", s:"warn", t:"Ждёт проверки", d:"Без отметки сделка не попадает в «К выплате»."});
+  return out;
+}
+const chips = r => `<div class="chips">${checks(r).map(c=>`<span class="chip ${c.s}" title="${esc(c.l+": "+c.t+". "+c.d)}">${esc(c.l.replace("Док. исполнителя","Док.").replace("Реализация","Реал.").replace("Оплата","Опл.").replace("Расчёт","Расч.").replace("Финотдел","Фин."))} ${CHK[c.s]}</span>`).join("")}</div>`;
+const lbl = r => r.deal_no ? r.deal_no : String(r.number||'').replace('Excel, строка ','строка ');
+const mgrs = r => r.participants.filter(p=>p.manager_id!=='xl-other').map(p=>`<div style="margin-bottom:3px">${esc(p.name)}<div class="mut" style="font-size:12px">доля ${p.share.toFixed(2)} × ${p.rate==null?'—':p.rate+'%'} = <b style="color:var(--fg)">${money(p.zp)}</b></div></div>`).join("");
+
+let FL = {st:"", q:"", mg:""};
+function vLed(){
+  const rows = L.rows.filter(r => (!FL.st || r.status===FL.st) && (!FL.mg || r.participants.some(p=>p.name===FL.mg)) &&
+     (!FL.q || (r.customer+" "+r.exec_name+" "+r.number+" "+r.deal_no+" "+r.realiz_no).toLowerCase().includes(FL.q.toLowerCase())));
+  const mg = [...new Set(L.rows.flatMap(r=>r.participants.map(p=>p.name)))];
+  const cnt = k => L.rows.filter(r=>r.status===k).length;
+  let h = `<h2>Сделки месяца ${M}</h2><div class="help">Шаг 1. Каждая строка — одна сделка. Пять отметок справа показывают, чего не хватает для выплаты: ✓ в порядке, ! проверить, ✗ мешает, – не требуется. Нажмите на строку — откроется полная карточка.</div>
+   <div class="card"><div class="row">
+     <input placeholder="Поиск: заказчик, исполнитель, номер" value="${esc(FL.q)}" oninput="FL.q=this.value;vLed()" style="min-width:260px">
+     <select onchange="FL.mg=this.value;vLed()"><option value="">все менеджеры</option>${mg.map(m=>`<option ${FL.mg===m?'selected':''}>${esc(m)}</option>`).join("")}</select>
+     <span class="sp"></span>
+     ${["", "payable","review","carry","blocked"].map(k=>`<button class="b ${FL.st===k?'':'sec'}" style="padding:4px 12px" onclick="FL.st='${k}';vLed()">${k?ST[k][0]+" "+cnt(k):"все "+L.rows.length}</button>`).join("")}</div></div>
+   <div class="card scroll" style="padding:0"><table><thead>${hd([["Сделка"],["Заказчик"],["Исполнитель"],["Суммы, ₽","n"],["Дельта","n"],["Менеджеры и ЗП"],["Что мешает выплате"],["Статус"]])}</thead><tbody>`;
+  for(const r of rows){
+    h += `<tr class="cl" onclick="openDeal('${r.id}')"><td style="white-space:nowrap"><b>${r.deal_no?'№ '+esc(r.deal_no):esc(String(r.number||"").replace("Excel, строка ","Excel · стр. "))}</b><div class="mut">${esc(r.date)||''}</div>${r.deal_no&&r.source==='excel'?`<div class="mut" style="font-size:12px">Excel · ${esc(String(r.number).replace("Excel, строка ","стр. "))}</div>`:''}</td>
+      <td>${esc(r.customer)||'—'}<div class="mut">${esc(r.org_z)||'—'} · ${esc(r.form_z)||''}</div></td>
+      <td>${esc(r.exec_name)||'—'}<div class="mut">${esc(r.org_i)||'—'} · ${esc(r.form_i)||''}</div></td>
+      <td class="n">${money(r.sum_z)}<div class="mut">${money(r.sum_i)}</div></td><td class="n"><b>${money(r.delta)}</b></td><td>${mgrs(r)}</td><td>${chips(r)}</td><td>${stTag(r.status)}</td></tr>`;
+  }
+  if(!rows.length) h += `<tr><td colspan="8" class="mut" style="padding:20px">Нет сделок по выбранным условиям.</td></tr>`;
+  $("#view").innerHTML = h + `</tbody></table></div>
+   <div class="help">Подписи отметок: Реал. — реализация, Опл. — оплата заказчика, Док. — документ исполнителя, Расч. — расчёт, Фин. — проверка финотдела. Наведите курсор на отметку — появится пояснение.</div>`;
+}
+function exCell(r){
+  const e=r.exec1c; if(!e) return r.exec_doc?`<div class="mut">док. ${esc(r.exec_doc)}</div>`:'';
+  if(e.doc) return `<div class="mut">1С: ${esc(e.doc.number)} от ${esc(e.doc.date)} · ${money(e.doc.amount)}${e.doc.posted?'':' <span class="err">не проведён</span>'}</div>${e.paid?`<div class="mut">оплачено исп.: ${money(e.paid)}</div>`:'<div class="mut">оплат исполнителю в 1С нет</div>'}`;
+  return e.doc_missing?`<div class="err">док. ${esc(r.exec_doc)} не найден в 1С</div>`:'';
+}
+function execBox(r){
+  const e=r.exec1c;
+  if(!e) return `<div class="mut" style="margin:6px 0">1С, исполнитель: ${r.exec_inn&&r.exec_inn!=='-'?'данные по ИНН '+esc(r.exec_inn)+' не загружены':'ИНН исполнителя не указан'}.</div>`;
+  const d=e.doc;
+  const dh = d ? `<div>Поступление <b>${esc(d.number)}</b> от ${esc(d.date)} · ${money(d.amount)} · ${esc(d.org)} ← ${esc(d.cp)} (${esc(d.inn)}) · ${d.posted?'проведено':'<span class="err">не проведено</span>'}${d.in_no?' · вх. № '+esc(d.in_no)+' от '+esc(d.in_date):''}</div>${d.lines.length?`<div class="mut">${esc(d.lines.map(l=>l.text).filter(Boolean).slice(0,2).join('; '))}</div>`:''}` : `<div class="mut">${r.exec_doc?'документ '+esc(r.exec_doc)+' в 1С не найден':'номер документа исполнителя не указан'}</div>`;
+  const ph = e.payments.length ? `<table style="width:auto">${hd([["Дата"],["Списание №"],["Сумма","n"],["Наша организация"],["Назначение"],["Связь"]])}${e.payments.map(p=>`<tr><td>${esc(p.date)}</td><td>${esc(p.number)}</td><td class="n">${money(p.amount)}</td><td>${esc(p.org)}</td><td>${esc((p.purpose||'').slice(0,90))}</td><td>${p.by_doc?'по номеру документа':'по сумме'}</td></tr>`).join("")}</table>` : '<div class="mut">оплат исполнителю по этой сделке в выгрузке 1С не найдено</div>';
+  return `<div style="margin:8px 0;padding:8px 10px;border:1px solid var(--line,#ccc);border-radius:8px"><b>Исполнитель в 1С</b> <span class="mut">${esc(e.cp)} · ИНН ${esc(e.inn)}</span>${dh}${ph}</div>`;
+}
+function onecBox(r){
+  const o = r.onec;
+  if(!o) return `<div class="mut" style="margin:6px 0">1С: у сделки нет номера реализации — сопоставить нечего.</div>`;
+  if(!o.found) return `<div class="mut" style="margin:6px 0">1С: реализация ${esc(o.number)} — ${esc(o.note||'не найдена')}.</div>`;
+  const rc = o.receipts.length ? `<table style="width:auto">${hd([["Дата"],["Поступление №"],["Плательщик"],["Платёжка"],["Закрыло по этой реализации","n"],["Всего в платеже","n"]])}${o.receipts.map(x=>`<tr><td>${esc(x.date)}</td><td>${esc(x.number)}</td><td>${esc(x.payer)}<div class="mut">${esc(x.inn)}</div></td><td>${esc(x.pp||'')}</td><td class="n">${money(x.sum)}</td><td class="n">${money(x.total)}</td></tr>${x.by?`<tr><td colspan="6" class="mut" style="font-size:12px">↳ ${esc(x.by)}</td></tr>`:''}`).join("")}</table>` : '<div class="mut">поступлений по этой реализации в выгрузке 1С нет</div>';
+  return `<div style="margin:8px 0;padding:8px 10px;border:1px solid var(--line,#ccc);border-radius:8px"><b>Данные 1С</b> <span class="mut">(сопоставлено по ${esc(o.matched_by)})</span>
+    <div>Реализация <b>${esc(o.number)}</b> от ${esc(o.date)} · ${money(o.amount)} · ${esc(o.org)} → ${esc(o.cp)} (${esc(o.inn)}) · ${o.posted?'проведена':'<span class="err">не проведена</span>'}</div>
+    ${o.shared_with?`<div class="mut">Эта реализация закрывает ещё сделок: ${o.shared_with}</div>`:''}<div class="mut">Оплачено по реализации: ${money(o.paid)} из ${money(o.amount)}${o.lines.length?' · '+esc(o.lines.map(l=>l.text).filter(Boolean).slice(0,2).join('; ')):''}</div>${rc}</div>`;
+}
+let EX = null;
+async function vExd(){
+  $("#view").innerHTML = '<div class="mut">Загружаю…</div>';
+  EX = await api("exec-docs?month="+encodeURIComponent(M));
+  const c = EX.counts, st = {linked:["t-ok","привязан сам"], twin:["t-ok","та же сделка у другого менеджера"], amount_mismatch:["t-err","сумма не сходится"], none:["t-w","документа нет"]};
+  const TY = {amount_mismatch:"Сумма не сходится", name_inn_mismatch:"ИНН и название не совпадают", ambiguous:"Несколько подходящих документов", not_posted:"Документ не проведён", no_doc:"Документа нет", orphan_doc:"Документ без сделки (справочно)"};
+  let h = `<h2>Документы исполнителей за ${esc(EX.month)}</h2><div class="help">Шаг 2. Исполнитель приносит документ, бухгалтер проводит его в 1С, система сама привязывает его к сделке. Здесь видно, что привязалось, а что требует решения человека.</div><div class="card"><b>Итоги привязки</b>
+    <div class="row" style="margin:6px 0"><span class="tag t-ok">привязано само: ${c.linked+c.twin}</span> <span class="tag t-w">слабая привязка, подтвердить: ${c.weak}</span> <span class="tag t-err">сумма не сходится: ${c.amount_mismatch}</span> <span class="tag t-w">документа нет: ${c.none}</span> <span class="mut">сделок с исполнителем: ${EX.total}</span></div>
+    <div class="mut">Привязка по ИНН исполнителя, сумме (допуск 1,5 ₽), дате (−10…+45 дней от начала работ) и нашей организации; один документ — одной сделке. Номер документа из Excel в подбор не входит, он только проверяется.</div></div>`;
+  const q = EX.exceptions.filter(e=>!e.info);
+  h += `<div class="card"><b>Очередь исключений (${q.length})</b>` + (q.length ? `<table>${hd([["Тип"],["Сделка"],["Что не так"]])}${q.map(e=>`<tr class="${e.deal?'cl':''}" ${e.deal?`onclick="openDeal('${e.deal}')"`:''}><td>${esc(TY[e.type]||e.type)}</td><td>${esc(e.deal_name||'')}</td><td>${esc(e.text)}</td></tr>`).join("")}</table>` : '<div class="mut">исключений нет</div>') + `</div>`;
+  h += `<div class="card scroll"><b>По сделкам</b><table>${hd([["Сделка"],["Исполнитель"],["Сумма","n"],["Начало работ"],["Документ в Excel"],["Привязан автоматически"],["Результат"]])}${EX.items.map(i=>{const a=i.auto||{}, d=a.doc, k=st[a.status]||["","—"];
+    const same = d && i.exec_doc && String(i.exec_doc).replace(/[CС]/g,'').toLowerCase()===String(d.number).replace(/[CС]/g,'').toLowerCase();
+    return `<tr class="cl" onclick="openDeal('${i.id}')"><td>${esc(i.deal_no||String(i.number).replace('Excel, строка ','стр. '))}</td><td>${esc(i.exec_name)}<div class="mut">${esc(i.exec_inn)}</div></td><td class="n">${money(i.sum_i)}</td><td>${esc(i.start||'')}</td><td>${esc(i.exec_doc||'—')}</td>
+    <td>${d?`${esc(d.number)} от ${esc(d.date)} · ${money(d.amount)}${d.posted?'':' <span class="err">не проведён</span>'}<div class="mut">${a.status==='amount_mismatch'?'ближайший по дате, сумма другая':'оценка '+a.score+(a.confidence==='weak'?', слабая':'')}${a.alternatives>0&&a.status==='linked'?`, альтернатив: ${a.alternatives}`:''}</div>`:'—'}</td>
+    <td><span class="tag ${k[0]}">${k[1]}</span>${same?' <span class="mut">совпало с Excel</span>':''}</td></tr>`}).join("")}</table></div>`;
+  const inf = EX.exceptions.filter(e=>e.info);
+  if(inf.length) h += `<details class="card"><summary>Справочно: документы исполнителей, которых нет среди загруженных сделок (${inf.length})</summary><table>${inf.map(e=>`<tr><td>${esc(e.text)}</td></tr>`).join("")}</table></details>`;
+  $("#view").innerHTML = h;
+}
+function openDeal(id){ DRAW = id; drawDrawer(); }
+function drawDrawer(){
+  const el = $("#drawer");
+  const r = DRAW && L.rows.find(x=>x.id===DRAW);
+  if(!r){ el.innerHTML = ""; return; }
+  el.innerHTML = `<div class="ov" onclick="DRAW=null;drawDrawer()"></div><div class="dr"><div class="hd"><div style="flex:1"><div class="mut" style="font-size:12px">Сделка</div>
+    <div style="font-size:18px;font-weight:700">${r.deal_no?'№ '+esc(r.deal_no)+' · ':''}${esc(r.customer)||'—'}</div>
+    <div class="mut">${esc(r.exec_name)?'исполнитель '+esc(r.exec_name)+' · ':''}${esc(r.date)||''} · ${esc(r.number)}</div></div>${stTag(r.status)}
+    <button class="b sec" onclick="DRAW=null;drawDrawer()" title="Закрыть (Esc)">Закрыть ✕</button></div><div class="bd2">${ledDetail(r)}</div></div>`;
+}
+function vHome(){
+  const R = L.rows, n = R.length, c = k => R.filter(r=>r.status===k).length;
+  const fin = R.filter(r=>r.review && r.review.status==="ok").length;
+  const P = L.payroll || [], signed = P.filter(m=>m.signoff).length;
+  const sum = k => P.reduce((x,m)=>x+(m[k]||0),0);
+  const ex = EXS ? EXS.counts : null, exq = EXS && EXS.exceptions ? EXS.exceptions.filter(e=>!e.info) : [];
+  const step = (num, title, big, sub, cls, tab, pct) => `<div class="step ${cls}" onclick="go('${tab}')"><div class="mut" style="font-size:12px">Шаг ${num}</div><div style="font-weight:700">${title}</div>
+    <div class="big">${big}</div><div class="bar"><i style="width:${Math.round(pct)}%"></i></div><div class="mut">${sub}</div></div>`;
+  const stuck = R.filter(r=>r.status!=="payable").map(r=>({r, bad: checks(r).filter(x=>x.s==="bad"||x.s==="warn")})).filter(x=>x.bad.length).slice(0,12);
+  let h = `<h2>Сводка месяца ${M}</h2><div class="help">Здесь видно, на каком этапе расчёт, и что мешает выплате. Идите по шагам слева направо: сделки → документы → проверка финотдела → ведомость.</div>
+  <div class="grid">
+   ${step(1,"Сделки месяца", n+" сделок", `к выплате ${c("payable")} · на проверке ${c("review")} · перенос ${c("carry")} · заблокировано ${c("blocked")}`, c("blocked")?"bad":"ok", "led", n?c("payable")/n*100:0)}
+   ${step(2,"Документы исполнителей", ex?(ex.linked+ex.twin)+" из "+EXS.total:"—", ex?`сумма не сходится ${ex.amount_mismatch} · подтвердить ${ex.weak} · исключений в очереди ${exq.length}`:"данные 1С не загружены", exq.length?"warn":"ok", "exd", ex&&EXS.total?(ex.linked+ex.twin)/EXS.total*100:0)}
+   ${step(3,"Проверка финотдела", fin+" из "+n, `проверено сделок; ждут проверки ${R.filter(r=>r.status==="review"||(r.review&&r.review.status==="question")).length}`, fin===n&&n?"ok":"warn", "rev", n?fin/n*100:0)}
+   ${step(4,"Ведомость ЗП", money(sum("payable"))+" ₽", `к выплате по проверенным · подтверждено ${signed} из ${P.length} менеджеров`, signed===P.length&&P.length?"ok":"warn", "pay", P.length?signed/P.length*100:0)}
+  </div><div class="card" style="margin-top:14px"><h3>Как считается зарплата по сделке</h3><div class="chain">
+   <div class="c"><b>1. Сделка в CRM</b><span>Заказчик, исполнитель, суммы, наши компании и формы оплаты.</span></div>
+   <div class="c"><b>2. Реализация и оплата</b><span>Менеджер выставляет реализацию; оплату видно в CRM и в 1С.</span></div>
+   <div class="c"><b>3. Документ исполнителя</b><span>Исполнитель принёс документ — бухгалтер провёл его в 1С, система привязывает его сама.</span></div>
+   <div class="c"><b>4. Дельта</b><span>Выручка минус расходы минус НДС и налог на прибыль с обеих сторон.</span></div>
+   <div class="c"><b>5. Доля × процент</b><span>Дельту делят между менеджерами по долям, ставка — по условиям менеджера или заказчика.</span></div>
+   <div class="c"><b>6. Проверка финотдела</b><span>Финансист проверяет сделку и ставит «Проверено».</span></div>
+   <div class="c"><b>7. Ведомость</b><span>В «К выплате» попадают только проверенные сделки без причин переноса.</span></div></div></div>`;
+  h += `<div class="card"><h3>Что мешает выплате (первые ${stuck.length})</h3>` + (stuck.length ? `<table>${hd([["Сделка"],["Что не так"],["Статус"]])}${stuck.map(x=>`<tr class="cl" onclick="openDeal('${x.r.id}')"><td><b>${esc(lbl(x.r))}</b> ${esc(x.r.customer||"")}</td><td>${x.bad.map(b=>`<span class="chip ${b.s}">${esc(b.l)}</span> ${esc(b.t)}`).join("<br>")}</td><td>${stTag(x.r.status)}</td></tr>`).join("")}</table>` : '<div class="mut">Всё в порядке.</div>') + `</div>`;
+  h += `<details class="card"><summary>Словарь терминов</summary><dl class="kv" style="margin-top:10px">
+   <dt>Дельта</dt><dd>Заработок компании по сделке без налогов: сумма заказчика − сумма исполнителя − НДС − налог на прибыль.</dd>
+   <dt>Доля</dt><dd>Какая часть дельты принадлежит менеджеру. Сумма долей по сделке равна 1,00.</dd>
+   <dt>% менеджера</dt><dd>Ставка, на которую умножается его часть дельты.</dd>
+   <dt>Перенос</dt><dd>Сделка не выплачивается в этом месяце: нет оплаты, реализации или документа исполнителя. Выплатится, когда всё появится.</dd>
+   <dt>К выплате</dt><dd>Начисление по проверенным финотделом сделкам без причин переноса.</dd>
+   <dt>ЦЗ</dt><dd>Централизованный заказчик: для него у менеджеров свои условия.</dd>
+   <dt>Тестовый режим</dt><dd>Расчёт ведётся только здесь; в CRM и УАТ ничего не записывается.</dd></dl></details>`;
+  $("#view").innerHTML = h;
+}
+async function saveDealNo(id){ const r = await api("deal-no",{deal_id:id,deal_no:document.getElementById("dn-"+id).value,who:who()}); if(!r.ok){toast(r.error,true);return;} toast('Номер сделки сохранён'); await load(); }
+function ledDetail(r){
+  const ck = checks(r);
+  let h = '';
+  h += r.errors.map(e=>`<div class="tag t-err" style="display:block;margin:0 0 8px;white-space:normal">${esc(e)}</div>`).join("");
+  h += `<div class="card"><h3>Что нужно для выплаты</h3>` + ck.map(c=>`<div class="ck ${c.s}"><div class="ic">${CHK[c.s]}</div><div><div class="mut" style="font-size:12px">${esc(c.l)}</div><b>${esc(c.t)}</b><div class="mut">${esc(c.d)}</div></div></div>`).join("") + `</div>`;
+  h += (r.onec_flags||[]).length ? `<div class="card"><h3>Расхождения с 1С</h3>${r.onec_flags.map(f=>`<div style="margin:3px 0"><span class="tag ${f.level==='crit'?'t-err':f.level==='warn'?'t-w':'t-n'}">${f.level==='crit'?'критично':f.level==='warn'?'внимание':'к сведению'}</span> ${esc(f.text)}</div>`).join("")}</div>` : '';
+  h += `<div class="card"><h3>Расчёт</h3><div class="scroll"><table>${hd([["",""],["Всего","n"],["НДС","n"],["Ставка НП","n"],["Налог на прибыль","n"]])}
+    <tr><td>Заказчик <span class="mut">${esc(r.org_z)||''} · ${esc(r.form_z)||''}</span></td><td class="n">${money(r.sum_z)}</td><td class="n">${money(r.vat_z)}</td><td class="n">${r.rate_np_z??'—'}%</td><td class="n">${money(r.np_z)}</td></tr>
+    <tr><td>Исполнитель <span class="mut">${esc(r.org_i)||''} · ${esc(r.form_i)||''}</span></td><td class="n">${money(r.sum_i)}</td><td class="n">${money(r.vat_i)}</td><td class="n">${r.rate_np_i??'—'}%</td><td class="n">${money(r.np_i)}</td></tr>
+    <tr class="tot"><td>Дельта (заказчик − исполнитель − налоги)</td><td class="n" colspan="4">${money(r.delta)}</td></tr></table></div></div>
+   <div class="card"><h3>Менеджеры и зарплата</h3><div class="scroll"><table>${hd([["Менеджер"],["Доля","n"],["Дельта менеджера","n"],["Ставка","n"],["Откуда ставка"],["ЗП","n"]])}` +
+   r.participants.map(p=>`<tr><td>${esc(p.name)}</td><td class="n">${p.share.toFixed(2)}</td><td class="n">${money(p.delta)}</td><td class="n">${p.rate==null?'—':p.rate+'%'}</td><td>${p.error?'<span class="err">'+esc(p.error)+'</span>':esc(p.source)}</td><td class="n"><b>${money(p.zp)}</b></td></tr>`).join("") + `</table></div></div>`;
+  h += `<div class="card"><h3>Заказчик: реализация и оплата</h3>${onecBox(r)}` +
+    (r.payments.length ? `<div class="sec"><div class="t">Платежи в CRM</div><table>${r.payments.map(p=>`<tr><td>${esc((p.op_at||'').slice(0,10))}</td><td class="n">${money(p.amount)}</td><td>${esc(p.doc1c||'')}</td></tr>`).join("")}</table></div>` : `<div class="mut">Платежей в CRM нет${r.excel?'; в Excel отмечено: '+esc(r.excel.pay||'—'):''}.</div>`) +
+    (r.invoices.length ? `<div class="sec"><div class="t">Счета</div><table>${r.invoices.map(i=>`<tr><td>${esc(i.number)}</td><td>${esc(i.issued)}</td><td class="n">${money(i.amount)}</td><td>${esc(i.status)}</td></tr>`).join("")}</table></div>` : '') + `</div>`;
+  h += `<div class="card"><h3>Исполнитель: документ и оплата</h3>${execBox(r)}</div>`;
+  h += r.note ? `<div class="card"><h3>Комментарий из Excel</h3>${esc(r.note)}</div>` : '';
+  h += `<div class="card"><h3>Проверка финотдела</h3>${reviewBox(r)}</div>`;
+  h += r.source==='excel' ? `<div class="card"><div class="row"><b>Номер сделки в CRM:</b> <input id="dn-${r.id}" value="${esc(r.deal_no)}" style="width:120px" placeholder="например 66653"> <button class="b" onclick="saveDealNo('${r.id}')">Сохранить</button></div><div class="help">Строка файла Excel «${esc(r.number)}»; у сделок из CRM номер подставляется сам.</div></div>` : '';
+  return h;
+}
+function reviewBox(r){
+  const rv = r.review;
+  return `<div class="row"><b>Проверка финотдела:</b> ${rv?`<span class="tag ${rv.status==='ok'?'t-ok':'t-err'}">${rv.status==='ok'?'проверено':'вопрос'}</span> ${esc(rv.who)}, ${rv.ts} ${esc(rv.comment||'')}`:'<span class="mut">не проверено</span>'}
+    <input id="rc-${r.id}" placeholder="комментарий" style="width:220px">
+    <button class="b" onclick="review('${r.id}','ok')">Проверено</button> <button class="b" style="background:var(--err)" onclick="review('${r.id}','question')">Вопрос</button>
+    <button class="l" onclick="review('${r.id}','clear')">снять отметку</button> <span class="msg" id="rmsg-${r.id}"></span></div>`;
+}
+async function review(id, st){
+  const r = await api("review",{deal_id:id,status:st,comment:(document.getElementById("rc-"+id)||{}).value||"",who:who()});
+  if(r.ok){ toast(st==="ok" ? "Отмечено: проверено" : st==="question" ? "Отмечено: вопрос" : "Отметка снята"); load(); } else { toast(r.error, true); const e = document.getElementById("rmsg-"+id); if(e) e.innerHTML = `<span class="err">${esc(r.error)}</span>`; }
+}
+
+/* ---------- проверка финотдела ---------- */
+function vRev(){
+  const todo = L.rows.filter(r => r.status==="review" || r.status==="blocked" || (r.review && r.review.status==="question"));
+  const done = L.rows.filter(r => r.review && r.review.status==="ok");
+  let h = `<h2>Проверка финотдела за ${M}</h2><div class="help">Шаг 3. Финансист сверяет сделку с реализацией, поступлением и документом исполнителя и ставит «Проверено» или пишет вопрос. Без отметки сделка остаётся «на проверке» и в «К выплате» не попадает. Перед отметкой введите своё имя вверху страницы.</div>
+   <div class="grid" style="margin-bottom:14px"><div class="step warn"><div class="mut" style="font-size:12px">Ждут проверки</div><div class="big">${todo.length}</div></div>
+   <div class="step ok"><div class="mut" style="font-size:12px">Проверено</div><div class="big">${done.length}</div></div>
+   <div class="step"><div class="mut" style="font-size:12px">В переносе (проверять рано)</div><div class="big">${L.rows.filter(r=>r.status==='carry').length}</div></div></div>`;
+  for(const r of todo){
+    h += `<div class="card"><div class="row"><b style="font-size:15px">${esc(lbl(r))} · ${esc(r.customer)||'—'}</b> <span class="mut">${esc(r.exec_name)||'исполнитель не указан'}</span><span class="sp" style="flex:1"></span>${stTag(r.status)}
+      <button class="b sec" style="padding:4px 12px" onclick="openDeal('${r.id}')">Открыть карточку</button></div>
+      <div class="row"><span>Дельта <b>${money(r.delta)}</b></span><span>ЗП <b>${money(r.total_zp)}</b></span>${chips(r)}</div>${r.reasons.length?`<div class="mut">Причины переноса: ${r.reasons.map(esc).join("; ")}</div>`:''}${reviewBox(r)}</div>`;
+  }
+  if(!todo.length) h += `<div class="card mut">Непроверенных сделок нет.</div>`;
+  $("#view").innerHTML = h;
+}
+
+/* ---------- оценка аналитика ---------- */
+function vAn(){
+  const A = L.analysis, t = A.totals;
+  const tile = (n,v) => `<div style="flex:1;min-width:150px;border:1px solid var(--line);border-radius:8px;padding:8px 10px"><div class="mut" style="font-size:12px">${n}</div><div style="font-size:18px;font-weight:600">${v}</div></div>`;
+  let h = monthBar() + `<div class="card"><b>Оценка финансового аналитика за ${M}</b>` + A.summary.map(x=>`<p style="margin:6px 0">${esc(x)}</p>`).join("") +
+    `<div class="mut">Пороги замечаний — допущения (маржа &lt; 5%, ставка &gt; 30%, концентрация &gt; 40%), их можно изменить. Это автоматический разбор, а не заключение: решение остаётся за финотделом.</div></div>
+    <div class="row">${tile("Сделок",t.deals)}${tile("Выручка (З)",money(t.revenue))}${tile("Расходы (И)",money(t.expense))}${tile("Налоги",money(t.tax))}${tile("Дельта без налогов",money(t.delta))}${tile("Маржа",t.margin==null?'—':t.margin+'%')}${tile("ЗП менеджеров",money(t.zp))}${tile("ЗП от дельты",t.zp_share==null?'—':t.zp_share+'%')}</div>
+    <div class="card"><b>Замечания (${A.findings.length})</b>` + (A.findings.length ? A.findings.map(f=>`<div style="margin:4px 0"><span class="tag ${f.level==='crit'?'t-err':f.level==='warn'?'t-w':'t-ok'}">${f.level==='crit'?'критично':f.level==='warn'?'внимание':'к сведению'}</span> ${esc(f.text)}</div>`).join("") : '<div class="mut">замечаний нет</div>') + `</div>`;
+  const grp = (title, a) => `<div class="card scroll"><b>${title}</b><table>${hd([["Название"],["Сделок","n"],["Выручка","n"],["Дельта","n"],["Маржа","n"],["ЗП","n"]])}` +
+    a.map(x=>`<tr><td>${esc(x.name)}</td><td class="n">${x.deals}</td><td class="n">${money(x.revenue)}</td><td class="n">${money(x.delta)}</td><td class="n">${x.margin==null?'—':x.margin+'%'}</td><td class="n">${money(x.zp)}</td></tr>`).join("") + `</table></div>`;
+  $("#view").innerHTML = h + grp("По заказчикам",A.by_customer) + grp("По исполнителям",A.by_executor) + grp("По нашим компаниям (сторона заказчика)",A.by_org) + grp("По формам оплаты (заказчик)",A.by_form);
+}
+
+/* ---------- сверка с Excel ---------- */
+async function vCmp(){
+  const data = await api("compare");
+  if(!data.length){ $("#view").innerHTML = '<div class="card mut">Отчёты из Excel не загружены.</div>'; return; }
+  let h = "";
+  for(const b of data){
+    const t = b.total, sv = b.svod;
+    const dz = Math.round((t.my_zp - t.xl_zp)*100)/100, dd = Math.round((t.my_delta - t.xl_delta)*100)/100;
+    h += `<div class="card"><b>Сибиряков Александр · октябрь 2026</b> <span class="tag ${Math.abs(dz)<0.5?'t-ok':'t-err'}">ЗП ${Math.abs(dz)<0.5?'сходится с Excel':'расходится на '+money(dz)}</span>
+      <div class="mut">Загружены строки листа 10.2026 из файла «ЗП Сибиряков Александр 2026.xlsx». Ставка и доля берутся из строки файла, налоги и дельта считаются по ТЗ.</div></div>
+      <div class="card scroll"><table><tr><th>Строка</th><th>Заказчик</th><th>Техника</th><th>Оплата</th><th class="n">Доля</th><th class="n">Ставка</th><th class="n">Δ Excel</th><th class="n">Δ наш</th><th class="n">ЗП Excel</th><th class="n">ЗП наш</th><th class="n">Разница ЗП</th></tr>`;
+    for(const l of b.lines){
+      const df = Math.round(((l.my_zp||0) - (l.xl_zp||0))*100)/100 || 0;
+      h += `<tr><td>${esc(l.row)}</td><td>${esc(l.customer)}</td><td>${esc(l.equipment)}</td><td>${esc(l.pay)}</td><td class="n">${l.share==null?'—':l.share.toFixed(2)}</td><td class="n">${l.rate}%</td>
+        <td class="n">${money(l.xl_delta)}</td><td class="n">${money(l.my_delta)}</td><td class="n">${money(l.xl_zp)}</td><td class="n">${money(l.my_zp)}</td><td class="n ${Math.abs(df)>0.05?'err':'mut'}">${money(df)}</td></tr>`;
+    }
+    h += `<tr><td colspan="6"><b>Итого</b></td><td class="n"><b>${money(t.xl_delta)}</b></td><td class="n"><b>${money(t.my_delta)}</b></td><td class="n"><b>${money(t.xl_zp)}</b></td><td class="n"><b>${money(t.my_zp)}</b></td><td class="n"><b>${money(dz)}</b></td></tr></table>
+      <div class="mut">Разница дельты (${money(dd)}) — только округление: Excel хранит копейки без округления строк, ТЗ требует округлять каждую строку до копеек.</div></div>`;
+    const nm = ["Дельта БН","Дельта наличные","Дельта всего","% менеджера БН","% менеджера наличные","% менеджера всего","Оклад","Всего ЗП","Премия","Прочие начисления","Корректировка на ДЗ","Штрафы","Итого к выдаче ЗП","Выдано","Остаток к выдаче"];
+    h += `<div class="card"><b>Свод месяца (из файла)</b><div class="mut">Верхняя часть сводится нашим расчётом. Оклад, прочие начисления, корректировка на ДЗ, «Выдано» пока берутся из Excel как есть: в ТЗ их нет.</div><table style="max-width:560px">` +
+      nm.map(k => `<tr><td>${k}</td><td class="n">${money(sv[k])}</td><td class="mut">${k==='% менеджера всего'?'наш расчёт: '+money(t.my_zp):''}</td></tr>`).join("") + `</table></div>`;
+  }
+  $("#view").innerHTML = h;
+}
+
+/* ---------- сделки ---------- */
+function vDeals(){
+  let h = `<div class="card"><div class="row"><b>Добавить сделки</b>
+    <input id="refs" placeholder="ссылки на сделки CRM или номера записи через пробел" style="flex:1;min-width:260px">
+    <button class="b" onclick="addDeals()">Загрузить</button>
+    <button class="b" onclick="seed()">Взять 10 последних закрытых периодов</button></div><div class="msg" id="m1"></div></div>`;
+  if(!S.deals.length) h += `<div class="card mut">Сделок пока нет. Нажмите «Взять 10 последних закрытых периодов» или вставьте ссылку на сделку.</div>`;
+  h += `<div class="card scroll"><table><tr><th>Сделка</th><th>Заказчик</th><th>Дата услуги</th><th class="n">Дельта без налогов</th><th class="n">ЗП участников</th><th>Состояние</th></tr>`;
+  for(const x of S.deals){
+    const c = x.calc, d = x.deal;
+    const st = c.errors.length ? `<span class="tag t-err">заблокирован</span>` : `<span class="tag t-w">предварительно</span>`;
+    h += `<tr><td><button class="l" onclick="OPEN=OPEN==='${d.id}'?null:'${d.id}';render()">№${esc(d.number)}</button></td><td>${esc(d.customer)||'—'}</td><td>${esc(c.date)||'—'}</td><td class="n">${money(c.delta)}</td><td class="n">${money(c.total_zp)}</td><td>${st}</td></tr>`;
+    if(OPEN === d.id) h += `<tr><td colspan="6">${detail(x)}</td></tr>`;
+  }
+  $("#view").innerHTML = h + `</table></div>`;
+}
+function detail(x){
+  const c = x.calc, d = x.deal;
+  let h = `<div class="mut">Ответственный: ${esc(nameOf(d.responsible))} · ИНН заказчика: ${esc(d.inn_z)||'нет'} · <a target="_blank" href="https://app.synergycrm.ru/deals/${d.id}">открыть в CRM</a></div>`;
+  if(c.errors.length) h += c.errors.map(e => `<div class="tag t-err" style="display:block;margin:4px 0">${esc(e)}</div>`).join("");
+  if(c.income){
+    h += `<table style="margin:8px 0"><tr><th></th><th>Организация</th><th>Форма оплаты</th><th class="n">Всего</th><th class="n">НДС</th><th class="n">Ставка НП</th><th class="n">Налог на прибыль</th></tr>`;
+    for(const [t,k] of [["Доходы","income"],["Расходы","expense"]]){ const r = c[k];
+      h += `<tr><td>${t}</td><td>${esc(r.org)||'—'}</td><td>${esc(r.form)||'—'}</td><td class="n">${money(r.total)}</td><td class="n">${money(r.vat)}</td><td class="n">${r.rate}%</td><td class="n">${money(r.np)}</td></tr>`; }
+    h += `</table><div><b>Дельта без налогов: ${money(c.delta)}</b></div>`;
+  }
+  h += `<table style="margin:8px 0"><tr><th>Менеджер</th><th class="n">Доля</th><th class="n">Расчётная дельта</th><th class="n">Ставка</th><th>Источник ставки</th><th class="n">ЗП</th></tr>`;
+  for(const p of c.participants)
+    h += `<tr><td>${esc(p.name)}</td><td class="n">${p.share.toFixed(2)}</td><td class="n">${money(p.delta)}</td><td class="n">${p.rate==null?'—':p.rate+'%'}</td><td>${p.error?'<span class="err">'+esc(p.error)+'</span>':esc(p.source)}</td><td class="n">${money(p.zp)}</td></tr>`;
+  h += `<tr><td><b>Итого</b></td><td class="n"><b>${x.shares.reduce((a,s)=>a+s.share,0).toFixed(2)}</b></td><td class="n"><b>${money(c.total_delta_m)}</b></td><td></td><td></td><td class="n"><b>${money(c.total_zp)}</b></td></tr></table>`;
+  h += `<div class="row"><b>Доли</b>` + x.shares.map(s => `${esc(s.name)} <input data-m="${s.manager_id}" class="sh-${d.id}" value="${s.share}" style="width:70px">`).join(" ")
+     + ` <select id="np-${d.id}"><option value="">добавить участника…</option>${optsPeople()}</select>
+        <input id="why-${d.id}" placeholder="основание (в журнал)" style="width:180px"> <button class="b" onclick="saveShares('${d.id}')">Сохранить доли</button>
+        <button class="l" onclick="rm('${d.id}')">убрать сделку из теста</button></div><div class="msg" id="ms-${d.id}"></div>`;
+  return h;
+}
+async function addDeals(){ $("#m1").textContent = "Загружаю…"; const r = await api("deals/add",{refs:$("#refs").value,who:who()}); await load(); $("#m1").textContent = `Добавлено: ${(r.added||[]).length}. ` + (r.errors||[]).join("; "); }
+async function seed(){ $("#m1").textContent = "Читаю сделки из CRM, около 20–30 секунд…"; const r = await api("deals/seed",{n:10,who:who()}); await load(); $("#m1").textContent = `Добавлено: ${(r.added||[]).length}. ` + (r.errors||[]).join("; "); }
+async function rm(id){ await api("deals/remove",{deal_id:id,who:who()}); OPEN=null; load(); }
+async function saveShares(id){
+  const x = S.deals.find(z => z.deal.id === id); const m = {};
+  document.querySelectorAll(".sh-"+id).forEach(i => m[i.dataset.m] = parseFloat(String(i.value).replace(",",".")) || 0);
+  const add = document.getElementById("np-"+id).value; if(add && !(add in m)) m[add] = 0;
+  const r = await api("shares",{deal_id:id,shares:Object.entries(m).map(([manager_id,share])=>({manager_id,share})),who:who(),why:document.getElementById("why-"+id).value});
+  if(r.ok) load(); else document.getElementById("ms-"+id).innerHTML = `<span class="err">${esc(r.error)}</span>`;
+}
+
+/* ---------- регистры ---------- */
+function rateForm(kind, fields){
+  return `<div class="card"><div class="row">${fields}<input id="r-rate" placeholder="ставка, %" style="width:90px">
+    <input id="r-start" type="date" title="только 1-е число месяца"><input id="r-note" placeholder="комментарий" style="width:200px">
+    <button class="b" onclick="addRec('${kind}')">Добавить запись</button></div><div class="msg" id="rm"></div>
+    <div class="mut">Изменения действуют только с 1-го числа месяца. Старые записи не правятся, а заменяются новой датой.</div></div>`;
+}
+async function addRec(kind){
+  const b = {kind, rate:$("#r-rate").value, start:$("#r-start").value, note:$("#r-note").value, who:who()};
+  if(kind==="tax") b.org = $("#r-org").value;
+  if(kind==="mgr"){ b.manager_id = $("#r-man").value; b.grp = $("#r-grp").value; }
+  if(kind==="cz"){ b.inn = $("#r-inn").value; b.name = $("#r-name").value; b.subj_type = $("#r-st").value; b.subject = b.subj_type==="group" ? $("#r-sg").value : $("#r-su").value; }
+  const r = await api("register", b); if(r.ok) load(); else $("#rm").innerHTML = `<span class="err">${esc(r.error)}</span>`;
+}
+async function delRec(kind,id){ await api("register/delete",{kind,id,who:who()}); load(); }
+function people(){ return `<select id="r-man"><option value="">менеджер…</option>${optsPeople()}</select>
+  <input id="np-id" placeholder="номер польз. Synergy" style="width:140px"><button class="l" onclick="addPerson()">найти и добавить</button>`; }
+async function addPerson(){ const r = await api("person",{id:$("#np-id").value}); if(r.ok) load(); else alert(r.error); }
+function vMgr(){
+  let h = rateForm("mgr", people() + `<select id="r-grp">${S.groups.map(g=>`<option>${g}</option>`).join("")}</select>`);
+  h += `<div class="card scroll"><table><tr><th>Менеджер</th><th>Группа ЦЗ</th><th class="n">Ставка, %</th><th>С даты</th><th>Комментарий</th><th></th></tr>` +
+    S.mgr.map(r => `<tr><td>${esc(nameOf(r.manager_id))}</td><td>${esc(r.grp)}</td><td class="n">${r.rate}</td><td>${r.start}</td><td>${esc(r.note)}</td><td><button class="l" onclick="delRec('mgr',${r.id})">удалить</button></td></tr>`).join("") + `</table></div>`;
+  $("#view").innerHTML = h;
+}
+function vCz(){
+  let h = rateForm("cz", `<input id="r-inn" placeholder="ИНН заказчика" style="width:130px"><input id="r-name" placeholder="название" style="width:170px">
+    <select id="r-st"><option value="group">группа ЦЗ</option><option value="user">персонально менеджер</option></select>
+    <select id="r-sg">${S.groups.map(g=>`<option>${g}</option>`).join("")}</select><select id="r-su"><option value="">менеджер…</option>${optsPeople()}</select>`);
+  h += `<div class="card scroll"><table><tr><th>Заказчик</th><th>ИНН</th><th>Для кого</th><th class="n">Ставка, %</th><th>С даты</th><th>Комментарий</th><th></th></tr>` +
+    S.cz.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.inn)}</td><td>${r.subj_type==='group'?'группа '+esc(r.subject):esc(nameOf(r.subject))}</td><td class="n">${r.rate}</td><td>${r.start}</td><td>${esc(r.note)}</td><td><button class="l" onclick="delRec('cz',${r.id})">удалить</button></td></tr>`).join("") + `</table></div>`;
+  $("#view").innerHTML = h;
+}
+function vTax(){
+  let h = rateForm("tax", `<select id="r-org">${S.orgs.map(o=>`<option>${o}</option>`).join("")}</select>`);
+  h += `<div class="card scroll"><table><tr><th>Организация</th><th class="n">Ставка, %</th><th>С даты</th><th>Комментарий</th><th></th></tr>` +
+    S.tax.map(r => `<tr><td>${esc(r.org)}</td><td class="n">${r.rate}</td><td>${r.start}</td><td>${esc(r.note)}</td><td><button class="l" onclick="delRec('tax',${r.id})">удалить</button></td></tr>`).join("") + `</table></div>
+    <div class="card mut">Организация «ИП» пока без ставки: сделки с ней блокируются, пока ставку не заведут.</div>`;
+  $("#view").innerHTML = h;
+}
+async function vLog(){
+  const rows = await api("log");
+  $("#view").innerHTML = `<div class="card scroll"><table><tr><th>Время</th><th>Кто</th><th>Что</th><th>Было</th><th>Стало</th><th>Основание</th></tr>` +
+   rows.map(r => `<tr><td>${r.ts}</td><td>${esc(r.who)}</td><td>${esc(r.what)}</td><td class="mut">${esc(r.old)}</td><td class="mut">${esc(r.new)}</td><td>${esc(r.why)}</td></tr>`).join("") + `</table></div>`;
+}
+function vRules(){
+  $("#view").innerHTML = `<div class="card"><b>Как считается (ТЗ от 20.11.2026, ред. 4)</b><ol>
+   <li>НДС выделяется из суммы при форме оплаты «БН» и «БН с НДС» (${S.vat}%), при «БН без НДС» и «Нал» — нет.</li>
+   <li>Налог на прибыль = (Всего − НДС) × ставка организации на дату услуги. Дата услуги — последняя из дат работ сделки.</li>
+   <li>Дельта без налогов = (доходы − НДС − НП) − (расходы − НДС − НП).</li>
+   <li>Расчётная дельта менеджера = Дельта × Доля; ЗП = расчётная дельта × Ставка %. Округление до копеек, расхождения от округления не правятся.</li>
+   <li>Доли: сумма строго 1,00, могут быть отрицательными и больше 1 (перераспределение на ТП-МСК / ТП-СПБ).</li>
+   <li>Ставка: у обычного заказчика — индивидуальная ставка менеджера; у централизованного — персональная запись менеджера, иначе запись его группы. Нет ставки — расчёт блокируется.</li></ol>
+   <b>Решения владельца (29.11.2026)</b><ul>
+   <li>Форма «БН» = «БН с НДС»: НДС 22% выделяется из суммы.</li>
+   <li>Форма «БН без НДС»: НДС нет; налог на прибыль считается, как с любой безналичной оплаты.</li>
+   <li>Вся сделка уходит в перенос до полной оплаты заказчика: частичная оплата не даёт пропорциональной выплаты.</li>
+   <li>Юрлицо «ИП» — это наличка: налоги не учитываются (ни НДС, ни налог на прибыль), ставка налога ему не нужна.</li>
+   <li>Форма оплаты не из справочника CRM (БН, БН с НДС, БН без НДС, Нал) — расчёт блокируется, пока ошибку не исправят в сделке.</li></ul>
+   <b>Допущения теста, которых нет в ТЗ (проверить)</b><ul>
+   <li>С наличных («Нал») налог на прибыль не берётся — как в вашем Excel.</li>
+   <li>Ставка налога на прибыль 20% у Техноресурс, СК Техноресурс, Автолайн и Бастион — по Excel; остальные организации блокируются, пока ставка не заведена.</li>
+   <li>Прочие расходы («/1,22» в Excel) не учитываются: в ТЗ их нет.</li>
+   <li>Переносы по неоплате, отсутствию реализации и документа исполнителя считаются. Оклад, прочие начисления, ДЗ и «Выдано» пока берутся из Excel: формы ввода нет.</li>
+   <li>Доли и ставки здесь вносятся любым пользователем и пишутся в журнал; разделение прав из ТЗ (только финансовый менеджер) в тесте не включено.</li></ul></div>`;
+}
+load();
+</script>
+<script>
+/* значок «кто вошёл · Выйти»: работает только там, где есть страница входа (/login/me); на прежнем адресе молча ничего не делает */
+(function () {
+  fetch("/login/me", {credentials: "same-origin", cache: "no-store"}).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+    if (!d || !d.user) return;
+    var a = document.createElement("div");
+    a.style.cssText = "position:fixed;right:max(12px,env(safe-area-inset-right,0px));bottom:max(12px,env(safe-area-inset-bottom,0px));z-index:50;background:rgba(30,26,22,.86);color:#fff;font:13px/1.2 system-ui,sans-serif;padding:7px 12px;border-radius:999px;box-shadow:0 2px 10px rgba(0,0,0,.25)";
+    a.innerHTML = '<span></span> · <a href="/logout" style="color:#ffb27a;text-decoration:none;font-weight:600">Выйти</a>';
+    a.firstChild.textContent = d.user;
+    document.body.appendChild(a);
+  }).catch(function () {});
+})();
+</script>
+</body>
+</html>

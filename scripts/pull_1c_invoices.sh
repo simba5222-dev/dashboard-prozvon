@@ -17,6 +17,8 @@ PY=/home/user/ocr_test_vlm/.venv/bin/python
 "${SSH[@]}" "cd ~/scan_registry && $PY onec_invoices.py --since $SINCE" > "$D/invoices.auto.tmp"
 python3 -c "import json; json.load(open('$D/invoices.auto.tmp'))"   # не принимаем оборванный ответ
 mv "$D/invoices.auto.tmp" "$D/invoices_auto.json"
+# данные счетов 1С целиком (строки, единицы, адреса) — для автосчёта; сбой здесь загрузку счетов в Synergy не останавливает
+sudo -n -u claude .venv/bin/python scripts/store_1c_invoices.py --file "$D/invoices_auto.json" 2>&1 | grep -E "сохранено|Error|Traceback" || true
 
 out=$(sudo -n -u claude .venv/bin/python scripts/load_1c_invoices.py --file "$D/invoices_auto.json" --apply 2>&1 | grep -v "HTTP Request") || { echo "$out"; exit 1; }
 echo "$out" | grep -E "создан|ВНИМАНИЕ|ОШИБКА|итого" || true

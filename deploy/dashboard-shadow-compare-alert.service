@@ -1,0 +1,8 @@
+[Unit]
+Description=Сторож: теневой экземпляр «финансов» на офисе расходится с рабочим — сообщение в Telegram
+
+[Service]
+Type=oneshot
+User=claude
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/.venv/bin/python /home/claude/dashboard/scripts/notify_telegram.py "Перенос финансов на офис: сверка теневого экземпляра нашла расхождения или офисный экземпляр недоступен. Смотреть: journalctl -u dashboard-shadow-compare"

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Вход · Техно Ресурс</title>
+<style>
+:root {
+  --bg: #f4f1ec; --bg2: #ebe5db; --card: #ffffff; --fg: #1d1a17; --muted: #6b645c; --line: #ddd6cb;
+  --accent: #c44d0c; --accent-hover: #a83f07; --accent-fg: #ffffff; --focus: #f08a3c;
+  --err-bg: #fdecea; --err-fg: #9b1c14; --err-line: #f3b9b3; --shadow: 0 1px 2px rgba(40,25,10,.06), 0 14px 40px rgba(40,25,10,.10);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15120f; --bg2: #1d1814; --card: #211c17; --fg: #f1ebe3; --muted: #a39a8e; --line: #3a322a;
+    --accent: #f08a3c; --accent-hover: #ffa056; --accent-fg: #1b1208; --focus: #f08a3c;
+    --err-bg: #3a1714; --err-fg: #ffb4ab; --err-line: #6b2b26; --shadow: 0 1px 2px rgba(0,0,0,.4), 0 14px 40px rgba(0,0,0,.45);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15120f; --bg2: #1d1814; --card: #211c17; --fg: #f1ebe3; --muted: #a39a8e; --line: #3a322a;
+  --accent: #f08a3c; --accent-hover: #ffa056; --accent-fg: #1b1208; --focus: #f08a3c;
+  --err-bg: #3a1714; --err-fg: #ffb4ab; --err-line: #6b2b26; --shadow: 0 1px 2px rgba(0,0,0,.4), 0 14px 40px rgba(0,0,0,.45);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0; background: radial-gradient(1200px 600px at 15% -10%, var(--bg2), transparent 60%), var(--bg); color: var(--fg);
+  font: 16px/1.45 Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  display: grid; place-items: center; padding: 24px max(16px, env(safe-area-inset-left, 0px)) 24px max(16px, env(safe-area-inset-right, 0px));
+  -webkit-font-smoothing: antialiased;
+}
+main { width: 100%; max-width: 400px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); padding: 28px 28px 24px; }
+.logo { display: block; margin: 0 auto 18px; width: 210px; max-width: 70%; height: auto; border-radius: 10px; background: #fff; padding: 6px 10px; }
+h1 { font-size: 1.4rem; line-height: 1.2; margin: 0 0 4px; text-align: center; letter-spacing: -.01em; text-wrap: balance; }
+.sub { margin: 0 0 22px; color: var(--muted); text-align: center; font-size: .94rem; text-wrap: balance; }
+label { display: block; font-weight: 600; font-size: .88rem; margin: 0 0 6px; }
+.field { margin: 0 0 16px; }
+input[type=text], input[type=password] {
+  width: 100%; height: 48px; padding: 0 14px; font: inherit; font-size: 16px; color: var(--fg); background: var(--card);
+  border: 1.5px solid var(--line); border-radius: 12px; outline: none; transition: border-color .15s, box-shadow .15s;
+}
+input:focus { border-color: var(--focus); box-shadow: 0 0 0 4px color-mix(in srgb, var(--focus) 28%, transparent); }
+.pw { position: relative; }
+.pw input { padding-right: 52px; }
+.eye { position: absolute; right: 4px; top: 4px; width: 40px; height: 40px; border: 0; background: transparent; color: var(--muted); border-radius: 9px; cursor: pointer; display: grid; place-items: center; }
+.eye:hover { color: var(--fg); background: color-mix(in srgb, var(--muted) 14%, transparent); }
+.eye:focus-visible { outline: 3px solid var(--focus); }
+.btn {
+  width: 100%; height: 50px; margin-top: 4px; border: 0; border-radius: 12px; background: var(--accent); color: var(--accent-fg);
+  font: inherit; font-weight: 700; font-size: 1.02rem; cursor: pointer; transition: background .15s, transform .05s;
+}
+.btn:hover { background: var(--accent-hover); }
+.btn:active { transform: translateY(1px); }
+.btn:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.btn[disabled] { opacity: .6; cursor: progress; }
+.err { background: var(--err-bg); color: var(--err-fg); border: 1px solid var(--err-line); border-radius: 12px; padding: 11px 14px; font-size: .92rem; margin: 0 0 16px; }
+.note { margin: 16px 0 0; color: var(--muted); font-size: .84rem; text-align: center; text-wrap: balance; }
+.foot { margin: 18px 0 0; text-align: center; color: var(--muted); font-size: .8rem; }
+.who { text-align: center; font-size: .9rem; margin: -10px 0 16px; color: var(--muted); }
+.who a { color: var(--accent); font-weight: 600; }
+@media (max-width: 420px) { .card { padding: 22px 18px 20px; border-radius: 16px; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="card">
+    <img class="logo" src="/login/logo.png" alt="Техно Ресурс" width="210" height="114">
+    <h1>Вход в рабочий кабинет</h1>
+    <p class="sub">Платежи, счета и расчёт зарплаты</p>
+    {% if user %}<p class="who">Вы вошли как <b>{{ user }}</b>. <a href="/logout">Выйти</a></p>{% endif %}
+    {% if disabled %}
+      <div class="err" role="alert">Вход временно не настроен. Сообщите администратору.</div>
+    {% elif error %}
+      <div class="err" role="alert">{{ error }}</div>
+    {% endif %}
+    <form method="post" action="/login" autocomplete="on">
+      <input type="hidden" name="next" value="{{ next }}">
+      <div class="field">
+        <label for="u">Логин</label>
+        <input id="u" name="username" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required {% if not error %}autofocus{% endif %}>
+      </div>
+      <div class="field">
+        <label for="p">Пароль</label>
+        <div class="pw">
+          <input id="p" name="password" type="password" autocomplete="current-password" required {% if error %}autofocus{% endif %}>
+          <button class="eye" type="button" id="eye" aria-label="Показать пароль" aria-pressed="false" title="Показать пароль">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
+      </div>
+      <button class="btn" type="submit" id="go"{% if disabled %} disabled{% endif %}>Войти</button>
+    </form>
+    <p class="note">Это устройство запомнит вас: повторно вводить пароль не придётся, пока вы не очистите данные браузера.</p>
+  </div>
+  <p class="foot">Только для сотрудников «Техно Ресурс»</p>
+</main>
+<script>
+(function () {
+  var p = document.getElementById("p"), eye = document.getElementById("eye");
+  eye.addEventListener("click", function () {
+    var show = p.type === "password";
+    p.type = show ? "text" : "password";
+    eye.setAttribute("aria-pressed", show ? "true" : "false");
+    eye.setAttribute("aria-label", show ? "Скрыть пароль" : "Показать пароль");
+    eye.title = show ? "Скрыть пароль" : "Показать пароль";
+    p.focus();
+  });
+  document.querySelector("form").addEventListener("submit", function () {
+    var b = document.getElementById("go"); b.disabled = true; b.textContent = "Входим…";
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+[Unit]
+Description=Сторож: вечерняя сверка плана звонков не отработала — сообщение в Telegram
+
+[Service]
+Type=oneshot
+User=claude
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/.venv/bin/python /home/claude/dashboard/scripts/notify_telegram.py "Вечерняя сверка плана звонков Ткачевина не отправилась (dashboard-call-plan-evening). Смотреть: journalctl -u dashboard-call-plan-evening"

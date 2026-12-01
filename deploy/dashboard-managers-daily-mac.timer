@@ -1,0 +1,9 @@
+[Unit]
+Description=Копия отчёта по менеджерам на Mac каждый день в 9:10
+
+[Timer]
+OnCalendar=*-*-* 09:10:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

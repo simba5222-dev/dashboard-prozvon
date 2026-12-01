@@ -1,0 +1,8 @@
+[Unit]
+Description=Сторож: данные 1С для «УАТ-Тест» не обновились — сообщение в Telegram
+
+[Service]
+Type=oneshot
+User=claude
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/.venv/bin/python /home/claude/dashboard/scripts/notify_telegram.py "Данные 1С для УАТ-Теста не обновились (dashboard-uat-1c). Смотреть: journalctl -u dashboard-uat-1c"

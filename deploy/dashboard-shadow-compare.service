@@ -1,0 +1,12 @@
+[Unit]
+Description=Сверка теневого экземпляра «финансов» на офисе с рабочим (только чтение)
+After=network-online.target
+OnFailure=dashboard-shadow-compare-alert.service
+
+[Service]
+Type=oneshot
+User=agent
+Group=claude
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/.venv/bin/python /home/claude/dashboard/scripts/shadow_compare.py
+TimeoutStartSec=15min

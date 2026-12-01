@@ -136,6 +136,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;padding-right:0
     <a href="{{ base }}/search/sales"{% if request.url.path == '/search/sales' %} class="now"{% endif %}>поиск по заявкам</a>
     <a href="{{ base }}/payments">платежи</a>
     <a href="{{ base }}/payments/invoices">счета</a>
+    <a href="{{ base }}/uat-test"{% if request.url.path == '/uat-test' %} class="now"{% endif %}>УАТ-Тест</a>
     <a href="{{ base }}/search/plan"{% if request.url.path == '/search/plan' %} class="now"{% endif %}>план обзвона</a>
   </div>
   <div class="topnav-group">

@@ -122,15 +122,17 @@ def decide(balance: float | None) -> tuple[str, float]:
     return "zero", 0.0
 
 
+from app.pay_rules import counts_as_paid  # noqa: E402
+
+
 def paid_income(payments: list[dict]) -> float:
-    return round(sum(float(p["attributes"].get("amount") or 0) for p in payments
-                     if p["attributes"].get("direction") == "income" and p["attributes"].get("status") == "executed"), 2)
+    return round(sum(float(p["attributes"].get("amount") or 0) for p in payments if counts_as_paid(p["attributes"])), 2)
 
 
 def plan_split(payments: list[dict], amount: float) -> list[dict]:
     """Какие платежи (или их части) переезжают в новую сделку. Берём с самых свежих: ранние оплаты остаются за уже отработанное.
     Возвращает [{id, amount, whole}]; сумма частей равна `amount`. Если платежей меньше суммы — ValueError."""
-    pool = [p for p in payments if p["attributes"].get("direction") == "income" and p["attributes"].get("status") == "executed"]
+    pool = [p for p in payments if counts_as_paid(p["attributes"])]
     pool.sort(key=lambda p: (p["attributes"].get("operation-accounted-at") or p["attributes"].get("operation-created-at") or "", str(p["id"])),
               reverse=True)
     left, out = round(amount, 2), []

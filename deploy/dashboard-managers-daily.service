@@ -1,0 +1,14 @@
+[Unit]
+Description=Дашборд: ежедневный отчёт владельцу по менеджерам (xlsx + Telegram)
+After=network-online.target
+OnFailure=dashboard-managers-daily-alert.service
+
+[Service]
+Type=oneshot
+User=claude
+Group=claude
+UMask=0002
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/.venv/bin/python scripts/suppliers_missing_report.py
+ExecStart=/home/claude/dashboard/.venv/bin/python scripts/managers_daily_report.py --apply
+TimeoutStartSec=10min

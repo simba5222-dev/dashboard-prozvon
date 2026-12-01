@@ -38,6 +38,9 @@ from app.db import (
 )
 from app.stats import local_parts
 
+from app import shadow  # noqa: E402
+shadow.activate()   # DASH_SHADOW=1: запись наружу заблокирована на уровне httpx (см. app/shadow.py)
+
 logger = logging.getLogger(__name__)
 
 # Виды стадий, после которых заявка больше не живёт: сделка состоялась или

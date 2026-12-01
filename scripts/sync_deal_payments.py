@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.collector import SynergyClient  # noqa: E402
 from app.config import Settings  # noqa: E402
+from app.pay_rules import is_marked_not_paid  # noqa: E402
 
 FIELD = "custom-30778"
 
@@ -55,7 +56,7 @@ def sync_all(cl, dirs, stats, apply, adjust=None) -> int:
                 continue
             a = r["attributes"]
             seen[x["id"]] = seen.get(x["id"], 0) + 1
-            if a.get("direction") in dirs and a.get("status") in stats:
+            if a.get("direction") in dirs and a.get("status") in stats and not is_marked_not_paid(a):   # залог и запись о дельте в оплату не входят
                 sums[x["id"]] = sums.get(x["id"], 0.0) + float(a.get("amount") or 0)
         if len(d["data"]) < 50:
             break

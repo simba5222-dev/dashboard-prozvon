@@ -179,6 +179,12 @@ class Settings(BaseSettings):
         default="",
         description="Секрет в адресе вебхука кнопки «Запросить Счет» (25.11.2026). Пусто — вебхук отключён.",
     )
+    invoice_auto: str = Field(default="off", description="Автосчёт после привязки счёта к сделке: off — выключен, show — PDF по данным 1С только владельцу (без отправки менеджеру).")
+    auth_secret: str = Field(default="", description="Секрет подписи cookie входа (страница /login). Пусто — вход выключен.")
+    auth_users_dir: str = Field(default="data/auth", description="Каталог с htpasswd-payments и htpasswd-uat (логины страницы входа).")
+    auth_session_days: int = Field(default=180, description="Сколько суток действует вход на устройстве (продлевается при каждом открытии страницы).")
+    cash_bind_mode: str = Field(default="live", description="Наличные: привязка приходов из группы к сделкам (платежи создаются в Synergy). off — привязка отключена, список остаётся.")
+    cash_since: str = Field(default="2026-12-01", description="С какой даты приходы из группы «Залоги» попадают в привязку (более ранние не показываем).")
     invoice_max_send: bool = Field(
         default=False,
         description="Отправлять запрос счёта в группу MAX. False — только записать в базу (сухой режим).",
@@ -191,6 +197,16 @@ class Settings(BaseSettings):
         default=False,
         description="Запрос счёта: создавать сделки на перевозку (трал) по полям «Нужна доставка?», «Кол-во рейсов», «Цена рейса». "
         "False — только писать в сообщении, что было бы создано.",
+    )
+    role: str = Field(
+        default="all",
+        description="Роль запуска: all (всё, как до переноса), finance (платежи, счета, УАТ-Тест, вебхуки по счетам — офисный сервер) "
+        "или calls (звонки и заявки). См. app/roles.py.",
+    )
+    pay_post_async: bool = Field(
+        default=True,
+        description="Разнос платежа: пересчёт сумм сделок и счетов делать в фоне, чтобы помощник не ждал (запись в Synergy идёт секундами). "
+        "False — всё в самом запросе, как было до 30.11.2026.",
     )
     invoice_clear_fields: bool = Field(
         default=False,

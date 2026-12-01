@@ -1,0 +1,10 @@
+[Unit]
+Description=Дашборд: отчёт по менеджерам за вчера каждый день в 9:00 по Москве
+
+[Timer]
+OnCalendar=*-*-* 09:00:00
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

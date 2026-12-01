@@ -1,0 +1,8 @@
+[Unit]
+Description=Сторож: приходы наличных из группы «Залоги» не загрузились — сообщение в Telegram
+
+[Service]
+Type=oneshot
+User=claude
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/.venv/bin/python /home/claude/dashboard/scripts/notify_telegram.py "Приходы наличных из группы «Залоги» не загрузились (dashboard-zalogi-cash): новые приходы не появятся на странице привязки. Смотреть: journalctl -u dashboard-zalogi-cash"

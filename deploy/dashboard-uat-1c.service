@@ -1,0 +1,15 @@
+[Unit]
+Description=Дашборд: реализации, поступления и документы исполнителей из 1С для «УАТ-Тест» (только чтение 1С)
+After=network-online.target
+OnFailure=dashboard-uat-1c-alert.service
+
+[Service]
+Type=oneshot
+# Под agent: ключ ssh на офисный сервер (1С читается там). Запись в базу дашборда — через sudo -u claude внутри.
+# flock: общий замок со всеми загрузками из 1С, чтобы не нагружать её одновременно.
+User=agent
+Group=claude
+UMask=0002
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/usr/bin/flock -w 1500 /tmp/dashboard-1c.lock /home/claude/dashboard/scripts/pull_uat_1c.sh
+TimeoutStartSec=40min

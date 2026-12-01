@@ -83,7 +83,8 @@ async def lifespan(app: FastAPI):
         logger.warning("ВАТС не настроена: звонки собирать неоткуда")
     if not settings.synergy_configured:
         logger.warning("Synergy не настроена: карточки проверять нечем")
-    if settings.synergy_configured and settings.training_poll_sec > 0:
+    from app.roles import wants
+    if wants(settings.role, "calls") and settings.synergy_configured and settings.training_poll_sec > 0:
         import threading
 
         from app import training_ingest
@@ -91,7 +92,7 @@ async def lifespan(app: FastAPI):
 
         threading.Thread(target=training_ingest.loop, args=(settings, _training_client, connect),
                          name="training-poll", daemon=True).start()
-    if settings.synergy_configured and settings.invoice_max_send and settings.max_token and settings.invoice_chat_id:
+    if wants(settings.role, "finance") and settings.synergy_configured and settings.invoice_max_send and settings.max_token and settings.invoice_chat_id:
         import threading
 
         from app import invoice_max
@@ -110,6 +111,12 @@ from app.payments_ui import router as payments_router  # noqa: E402  стран�
 app.include_router(payments_router)
 from app.training_ui import router as training_router  # noqa: E402  страница обучения: звонок, текст и поля заявки
 app.include_router(training_router)
+from app.uat_test import router as uat_test_router  # noqa: E402  «УАТ-Тест»: пробный расчёт ЗП менеджеров, только чтение
+app.include_router(uat_test_router)
+from app.login import router as login_router  # noqa: E402  страница входа вместо окна браузера (офисный сервер)
+app.include_router(login_router)
+from app.cash_ui import router as cash_router  # noqa: E402  наличные: привязка к сделкам (пробный режим)
+app.include_router(cash_router)
 
 
 def as_int(value: Any, default: int = 0) -> int:
@@ -1252,3 +1259,9 @@ async def call_page(request: Request, uid: str) -> Any:
     ctx = _base_context(request)
     ctx.update({"call": call_detail(conn, uid), "card_fields": CARD_FIELDS})
     return TEMPLATES.TemplateResponse("call.html", ctx)
+
+
+from app.roles import apply_role  # noqa: E402  в самом конце: к этому месту все ручки уже объявлены
+_dropped = apply_role(app, get_settings().role)
+if _dropped:
+    logger.info("роль %s: убрано ручек другой роли: %s", get_settings().role, _dropped)

@@ -1,0 +1,330 @@
+"""Наличные: привязка приходов из группы «ЗАЛОГИ 2.0» к сделкам (01.12.2026, решение владельца: «вот так мы должны расписывать приходы из группы»).
+
+Признаки операции (как у финансиста): Оплата, Залог, Дельта (+ «Возврат залога» — только отметка, к сделке не привязывается).
+  Оплата — создаётся обычный платёж по сделке (наличные, проведён);
+  Залог  — платёж с меткой [ЗАЛОГ] в описании: в «Сумму платежей» сделки не входит, пока залог не зачтён («Зачесть залог в оплату» убирает метку);
+  Дельта — привязывается к сделке (запись с меткой [ДЕЛЬТА], в оплату не входит) и в сделке добавляется «Приход по дельте» на сумму «Часы З × Ставка З»,
+           которые читаются из CRM при привязке (не со страницы).
+Метки учитывает единое правило `app/pay_rules.py` (пересчёт при разноске, таймер сверки, закрытие периода).
+
+Запись в Synergy — по правилам проекта: `post_once` без слепого повтора, перед отправкой защита от двойного нажатия (замок-статус `binding`), при неопределённом ответе
+платёж ищется по метке `[нал …]` в описании, а не создаётся второй. После привязки «Сумма платежей» сделки пересчитывается в фоне. Отмена удаляет только платежи, у которых
+в описании наша метка. Выключатель: DASH_CASH_BIND_MODE=off (привязка отключается, список остаётся).
+Откуда приходы: из таблицы `zalogi_cash` (её наполняет scripts/load_zalogi_cash.py — читает группу, ничего в неё не пишет), начиная с даты `cash_since`.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+
+import httpx
+from fastapi import APIRouter, Request
+from fastapi.responses import HTMLResponse
+
+from app.payments_ui import (FIELD_DEAL_SUM, FIELD_PAID, FIELD_RATE, TEMPLATES, _client, _company_deals, _create_payment, _db, _delete, _now, _num, _one,
+                             _queue_tail, _run, _UserError, deal_payments)
+
+logger = logging.getLogger(__name__)
+router = APIRouter()
+KINDS = ("Оплата", "Залог", "Дельта", "Возврат залога")
+BINDABLE = ("Оплата", "Залог", "Дельта")
+UNDEFINED = "Не определён"
+FIELD_HOURS_Z = "custom-11379"      # «Часы З»
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS cash_ops (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, src TEXT NOT NULL DEFAULT 'group', msg_id INTEGER, received_at TEXT, amount REAL, op_type TEXT, manager TEXT,
+  purpose TEXT, customer TEXT, executor TEXT, status TEXT NOT NULL DEFAULT 'new',   -- new | binding | bound | partial
+  hours REAL, asked_at TEXT, deal_id TEXT, deal_number TEXT, deal_name TEXT, deal_client TEXT, bound_at TEXT, bound_by TEXT, sim TEXT, note TEXT, pay_ids TEXT,
+  UNIQUE (src, msg_id)
+);
+"""
+
+
+def _ensure(conn) -> None:
+    conn.executescript(SCHEMA)
+    try:
+        conn.execute("ALTER TABLE cash_ops ADD COLUMN pay_ids TEXT")
+    except Exception:   # noqa: BLE001 — колонка уже есть
+        pass
+    conn.commit()
+
+
+def _mode(settings) -> str:
+    return getattr(settings, "cash_bind_mode", "live")
+
+
+def _since(settings) -> str:
+    return getattr(settings, "cash_since", "2026-12-01")
+
+
+def _kind_of(op_type: str | None) -> str:
+    return op_type if op_type in KINDS else UNDEFINED
+
+
+def sync_group(conn, since: str) -> int:
+    """Приходы из группы (таблица zalogi_cash) → журнал привязки. Новые добавляются; у ещё не привязанных «Не определён» подтягивается пояснение менеджера, если он ответил позже."""
+    try:
+        src = conn.execute("SELECT msg_id, received_at, amount, manager, purpose, op_type, customer, executor FROM zalogi_cash WHERE substr(received_at,1,10) >= ?", (since,)).fetchall()
+    except Exception:   # noqa: BLE001 — загрузчик ещё не запускали
+        return 0
+    n = 0
+    for r in src:
+        kind = _kind_of(r[5])
+        n += conn.execute("INSERT OR IGNORE INTO cash_ops (src, msg_id, received_at, amount, op_type, manager, purpose, customer, executor) VALUES ('group',?,?,?,?,?,?,?,?)",
+                          (r[0], r[1], r[2], kind, r[3], r[4], r[6], r[7])).rowcount
+        if kind != UNDEFINED:
+            conn.execute("UPDATE cash_ops SET op_type=?, manager=?, purpose=?, customer=?, executor=? WHERE src='group' AND msg_id=? AND status='new' AND op_type=?",
+                         (kind, r[3], r[4], r[6], r[7], r[0], UNDEFINED))
+    conn.commit()
+    return n
+
+
+def _rows(conn) -> list[dict]:
+    conn.row_factory = __import__("sqlite3").Row
+    return [dict(r) for r in conn.execute("SELECT * FROM cash_ops ORDER BY received_at DESC, id DESC")]
+
+
+def _get(conn, oid: int) -> dict:
+    conn.row_factory = __import__("sqlite3").Row
+    r = _one(conn, "SELECT * FROM cash_ops WHERE id = ?", (oid,))
+    if not r:
+        raise _UserError("Операция не найдена")
+    return dict(r)
+
+
+@router.get("/payments/cash/bind", response_class=HTMLResponse)
+def bind_page(request: Request):
+    base = request.headers.get("x-forwarded-prefix", "").rstrip("/")
+    return TEMPLATES.TemplateResponse("cash_bind.html", {"request": request, "base": base, "mode": _mode(request.app.state.settings)})
+
+
+@router.get("/payments/cash/api/ops")
+def api_ops(request: Request):
+    s = request.app.state.settings
+    conn = _db(s)
+    _ensure(conn)
+    sync_group(conn, _since(s))
+    return {"rows": _rows(conn), "mode": _mode(s), "since": _since(s)}
+
+
+@router.get("/payments/cash/api/deals")
+def api_deals(request: Request, q: str = ""):
+    """Сделки для привязки: ищем компанию по названию или ИНН и берём её последние сделки (только чтение Synergy)."""
+    q = q.strip()
+    if len(q) < 3:
+        return {"deals": [], "note": "Введите хотя бы 3 буквы названия или ИНН"}
+    cl = _client(request.app.state.settings)
+    key = "filter[inn]" if re.fullmatch(r"\d{10,12}", q) else "filter[name]"
+    comps = cl.get("companies", per_page=5, **{key: q}).get("data") or []
+    deals: list[dict] = []
+    for c in comps[:3]:
+        for d in _company_deals(cl, c["id"], set(), limit=25):
+            d["company_id"] = c["id"]
+            deals.append(d)
+    deals.sort(key=lambda d: d.get("created") or "", reverse=True)
+    return {"deals": deals[:40], "companies": [{"id": c["id"], "name": c["attributes"].get("name")} for c in comps]}
+
+
+def read_deal(cl, deal_id: str) -> dict:
+    """Сделка из Synergy (только чтение): числа для расчёта и плательщик/получатель берём у CRM, а не со страницы (она могла устареть или быть подменена)."""
+    d = cl.get(f"deals/{deal_id}", include="company,org-detail")
+    x = d["data"]
+    a, cu = x["attributes"], x["attributes"].get("customs") or {}
+    rel = x.get("relationships") or {}
+    inc = {(i["type"], str(i["id"])): i.get("attributes") or {} for i in d.get("included") or []}
+    comp = ((rel.get("company") or {}).get("data") or {}).get("id")
+    org = ((rel.get("org-detail") or {}).get("data") or {}).get("id")
+    return {"id": str(x["id"]), "number": a.get("number"), "name": (a.get("name") or "").strip(), "paid": _num(cu.get(FIELD_PAID)) or 0.0,
+            "total": _num(cu.get(FIELD_DEAL_SUM)) or 0.0, "hours_z": _num(cu.get(FIELD_HOURS_Z)), "rate_z": _num(cu.get(FIELD_RATE)),
+            "company_id": str(comp) if comp else None, "org_id": str(org) if org else None,
+            "client": (inc.get(("companies", str(comp))) or {}).get("name") or ""}
+
+
+def delta_income(deal: dict) -> float:
+    """Приход по дельте = «Часы З» × «Ставка З» сделки (= «Сумма З»: проверено на свежих сделках, совпадает копейка в копейку)."""
+    h, r = deal.get("hours_z"), deal.get("rate_z")
+    if not h or not r:
+        raise _UserError("В сделке не заполнены «Часы З» или «Ставка З»: сумму прихода по дельте посчитать нельзя. Заполните их в CRM и повторите.")
+    return round(float(h) * float(r), 2)
+
+
+def marker(op: dict, suffix: str = "") -> str:
+    return f"[нал {op['src']}{op['msg_id']}{(' ' + suffix) if suffix else ''}]"
+
+
+def _at(received_at: str) -> str:
+    """Время из группы (по Москве, без пояса) → формат Synergy."""
+    t = (received_at or "")[:16]
+    return f"{t}:00.000+03:00" if len(t) == 16 else received_at
+
+
+def plan_payments(op: dict, deal: dict) -> dict:
+    """Что создаём в Synergy для этой операции и что станет с «Суммой платежей» сделки. Чистая функция: ничего никуда не отправляет."""
+    kind = op["op_type"]
+    tag = {"Оплата": "", "Залог": "[ЗАЛОГ] ", "Дельта": "[ДЕЛЬТА] "}[kind]
+    rel: dict = {"deal": {"data": {"type": "deals", "id": deal["id"]}}}
+    if deal.get("company_id"):
+        rel["payer"] = {"data": {"type": "companies", "id": deal["company_id"]}}
+    if deal.get("org_id"):
+        rel["receiver"] = {"data": {"type": "org-details", "id": deal["org_id"]}}
+    base = {"direction": "income", "payment-type": "cash", "status": "executed", "operation-accounted-at": _at(op["received_at"]), "operation-created-at": _at(op["received_at"])}
+    receipt = {**base, "amount": op["amount"], "description": f"{marker(op)} {tag}{op['purpose'] or ''}".strip()}
+    paid_before = float(deal.get("paid") or 0)
+    out: dict = {"receipt": {"attributes": receipt, "relationships": rel}}
+    if kind == "Дельта":
+        inc = delta_income(deal)
+        out["income"] = {"attributes": {**base, "amount": inc, "description": f"{marker(op, 'приход')} Приход по дельте: {deal['hours_z']:g} ч × {deal['rate_z']:,.2f} ₽ (Часы З × Ставка З)".replace(",", " ")},
+                         "relationships": rel}
+        out["effect"] = {"paid_before": paid_before, "paid_after": paid_before + inc, "counts_as_payment": True, "deal_total": deal.get("total"),
+                         "delta_income": inc, "hours_z": deal["hours_z"], "rate_z": deal["rate_z"], "delta_counted": False}
+    else:
+        counts = kind != "Залог"
+        out["effect"] = {"paid_before": paid_before, "paid_after": paid_before + (op["amount"] if counts else 0), "counts_as_payment": counts, "deal_total": deal.get("total")}
+    return out
+
+
+def _existing(cl, deal_id: str, mark: str) -> str | None:
+    """Платёж с нашей меткой уже есть в сделке (прошлая попытка могла дойти до CRM, хотя ответа мы не получили) — второй не создаём."""
+    for p in deal_payments(cl, deal_id):
+        if mark in str(p["attributes"].get("description") or ""):
+            return str(p["id"])
+    return None
+
+
+def _create_once(cl, attrs: dict, rel: dict, mark: str, deal_id: str) -> str:
+    found = _existing(cl, deal_id, mark)
+    if found:
+        return found
+    try:
+        return _create_payment(cl, attrs, rel, mark)
+    except httpx.HTTPStatusError as exc:
+        raise _UserError(f"Synergy не приняла платёж (ответ {exc.response.status_code}): {exc.response.text[:300]}") from exc
+
+
+@router.post("/payments/cash/api/{oid}/bind")
+async def api_bind(request: Request, oid: int):
+    body = await request.json()
+
+    def go():
+        s = request.app.state.settings
+        if _mode(s) == "off":
+            raise _UserError("Привязка наличных выключена (DASH_CASH_BIND_MODE=off).")
+        conn = _db(s)
+        _ensure(conn)
+        op = _get(conn, oid)
+        if op["op_type"] not in BINDABLE:
+            raise _UserError(f"«{op['op_type']}» к сделке не привязывается: " + ("сначала выберите признак операции." if op["op_type"] == UNDEFINED else "это только отметка."))
+        if not (body.get("deal") or {}).get("id"):
+            raise _UserError("Не выбрана сделка.")
+        cl = _client(s)
+        deal = read_deal(cl, str(body["deal"]["id"]))
+        plan = plan_payments(op, deal)                    # дельта без часов/ставки отклоняется здесь, до всякой записи
+        if conn.execute("UPDATE cash_ops SET status='binding' WHERE id=? AND status='new'", (oid,)).rowcount != 1:   # замок от двойного нажатия
+            conn.rollback()
+            raise _UserError("Эта операция уже привязывается или привязана. Обновите страницу.")
+        conn.commit()
+        ids: dict[str, str] = {}
+        try:
+            ids["receipt"] = _create_once(cl, plan["receipt"]["attributes"], plan["receipt"]["relationships"], marker(op), deal["id"])
+            if "income" in plan:
+                ids["income"] = _create_once(cl, plan["income"]["attributes"], plan["income"]["relationships"], marker(op, "приход"), deal["id"])
+        except _UserError:
+            if ids:      # дельта: запись создана, приход нет — оставляем как есть, отмена уберёт созданное
+                conn.execute("UPDATE cash_ops SET status='partial', pay_ids=?, deal_id=?, deal_number=?, deal_name=?, note=? WHERE id=?",
+                             (json.dumps(ids), deal["id"], str(deal.get("number") or ""), deal["name"], "создана только запись о дельте, приход не создан: нажмите «Отменить привязку» и повторите", oid))
+            else:
+                conn.execute("UPDATE cash_ops SET status='new' WHERE id=?", (oid,))
+            conn.commit()
+            raise
+        except Exception as exc:   # noqa: BLE001 — неопределённый ответ: оставляем замок и сообщаем, проверить в CRM
+            conn.execute("UPDATE cash_ops SET status='partial', pay_ids=?, note=? WHERE id=?",
+                         (json.dumps(ids), f"неопределённый ответ CRM ({str(exc)[:120]}): проверьте платежи сделки и нажмите «Отменить привязку»", oid))
+            conn.commit()
+            raise
+        conn.execute("UPDATE cash_ops SET status='bound', deal_id=?, deal_number=?, deal_name=?, deal_client=?, bound_at=?, bound_by=?, sim=?, pay_ids=?, note=NULL WHERE id=?",
+                     (deal["id"], str(deal.get("number") or ""), deal["name"], deal.get("client") or "", _now(), (body.get("user") or "не указано")[:60],
+                      json.dumps({"effect": plan["effect"]}, ensure_ascii=False), json.dumps(ids), oid))
+        conn.commit()
+        try:
+            _queue_tail(conn, s, "", [deal["id"]], [])    # пересчёт «Суммы платежей» сделки в фоне
+        except Exception:   # noqa: BLE001 — платёж уже создан; сумму досчитает таймер dashboard-deal-payments
+            logger.exception("наличные: пересчёт суммы сделки %s", deal["id"])
+        logger.info("наличные: %s %.2f ₽ (сообщение %s) → сделка %s, платежи %s, привязал %s", op["op_type"], op["amount"], op["msg_id"], deal["id"], ids, body.get("user"))
+        return {"ok": True, "created": ids, "effect": plan["effect"], "plan": plan}
+    return await _run(request, go)
+
+
+def _delete_payments(cl, op: dict, ids: dict) -> None:
+    for kind, pid in ids.items():
+        mark = marker(op, "приход" if kind == "income" else "")
+        cur = cl.get(f"invoice-payments/{pid}")["data"]["attributes"]
+        if mark not in str(cur.get("description") or ""):
+            raise _UserError(f"Платёж {pid} не наш (нет метки {mark} в описании): удалять не буду, проверьте вручную.")
+        code = _delete(cl, f"invoice-payments/{pid}")
+        if code not in (200, 202, 204, 404):
+            raise _UserError(f"Synergy не удалила платёж {pid} (ответ {code}). Платёж остался, привязка не отменена.")
+
+
+@router.post("/payments/cash/api/{oid}/undo")
+async def api_undo(request: Request, oid: int):
+    def go():
+        s = request.app.state.settings
+        conn = _db(s)
+        _ensure(conn)
+        op = _get(conn, oid)
+        ids = json.loads(op["pay_ids"]) if op.get("pay_ids") else {}
+        deal_id = op.get("deal_id")
+        if ids:
+            _delete_payments(_client(s), op, ids)
+        conn.execute("UPDATE cash_ops SET status='new', deal_id=NULL, deal_number=NULL, deal_name=NULL, deal_client=NULL, bound_at=NULL, bound_by=NULL, sim=NULL, pay_ids=NULL, note=NULL WHERE id=?", (oid,))
+        conn.commit()
+        if deal_id and ids:
+            _queue_tail(conn, s, "", [deal_id], [])
+        logger.info("наличные: привязка операции %s отменена, удалены платежи %s", oid, ids)
+        return {"ok": True, "deleted": list(ids.values())}
+    return await _run(request, go)
+
+
+@router.post("/payments/cash/api/{oid}/offset")
+async def api_offset(request: Request, oid: int):
+    """Зачесть залог в оплату: у платежа метка [ЗАЛОГ] заменяется пометкой «залог зачтён в оплату» (теперь он входит в «Сумму платежей»), признак операции — «Оплата»."""
+    def go():
+        s = request.app.state.settings
+        conn = _db(s)
+        _ensure(conn)
+        op = _get(conn, oid)
+        if op["op_type"] != "Залог" or op["status"] != "bound":
+            raise _UserError("Зачесть можно только привязанный залог.")
+        pid = json.loads(op["pay_ids"])["receipt"]
+        cl = _client(s)
+        desc = str(cl.get(f"invoice-payments/{pid}")["data"]["attributes"].get("description") or "")
+        if "[ЗАЛОГ]" not in desc:
+            raise _UserError("У платежа уже нет метки [ЗАЛОГ]: проверьте его в CRM.")
+        cl.patch(f"invoice-payments/{pid}", {"data": {"type": "invoice-payments", "id": str(pid), "attributes": {"description": desc.replace("[ЗАЛОГ]", "(залог зачтён в оплату)", 1)}}})
+        conn.execute("UPDATE cash_ops SET op_type='Оплата', note=COALESCE(note,'') || ? WHERE id=?", (f"залог зачтён в оплату {_now()}; ", oid))
+        conn.commit()
+        _queue_tail(conn, s, "", [op["deal_id"]], [])
+        return {"ok": True}
+    return await _run(request, go)
+
+
+@router.post("/payments/cash/api/{oid}/kind")
+async def api_kind(request: Request, oid: int):
+    """Назначить признак операции вручную (менеджер не пояснил в группе): Оплата / Залог / Дельта / Возврат залога."""
+    body = await request.json()
+
+    def go():
+        conn = _db(request.app.state.settings)
+        _ensure(conn)
+        op = _get(conn, oid)
+        kind = body.get("kind")
+        if kind not in KINDS:
+            raise _UserError("Признак: Оплата, Залог, Дельта или Возврат залога.")
+        if op["status"] != "new":
+            raise _UserError("Признак меняется только у непривязанной операции (сначала отмените привязку).")
+        conn.execute("UPDATE cash_ops SET op_type=?, note=COALESCE(note,'') || ? WHERE id=?", (kind, f"признак назначен вручную ({(body.get('user') or '')[:40]}); ", oid))
+        conn.commit()
+        return {"ok": True}
+    return await _run(request, go)

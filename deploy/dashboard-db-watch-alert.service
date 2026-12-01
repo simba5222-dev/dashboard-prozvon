@@ -1,0 +1,8 @@
+[Unit]
+Description=Сторож сторожа: проверка базы дашборда сама не отработала — сообщение в Telegram
+
+[Service]
+Type=oneshot
+User=claude
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/.venv/bin/python /home/claude/dashboard/scripts/notify_telegram.py "Сторож базы дашборда (dashboard-db-watch) сам не отработал, базу никто не проверяет. Смотреть: journalctl -u dashboard-db-watch"

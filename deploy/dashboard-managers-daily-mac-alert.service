@@ -1,0 +1,8 @@
+[Unit]
+Description=Сторож: отчёт по менеджерам не скопировался на Mac
+
+[Service]
+Type=oneshot
+User=claude
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/.venv/bin/python /home/claude/dashboard/scripts/notify_telegram.py "Отчёт по менеджерам не скопировался на Mac (мак выключен или отвалился тоннель). Файл лежит на сервере и пришёл в Telegram; на Mac скопируется завтра в 9:10."

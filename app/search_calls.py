@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -100,6 +101,11 @@ OFFER_PROMPT = """Ты разбираешь телефонный разгово�
   назвал какая: «у нас много разной техники», «не только погрузчики». Это не
   тип, это повод переспросить.
 - На пункты 3 и 4 тоже нужна цитата. Без неё считай, что не было.
+- Торг (`haggled`): сотрудник пытался СНИЗИТЬ цену собеседника — «а дешевле
+  никак», «давайте за 20», «у других дешевле», «скидку сделаете». Просто
+  уточнить цену или согласиться с ней — не торг. Если собеседник уступил,
+  в `new_amount` — новая сумма числом в рублях, иначе 0. Нужна цитата
+  сотрудника. Если цену собеседник не называл, торга нет.
 
 Список типов техники компании:
 {types}
@@ -113,6 +119,7 @@ OFFER_PROMPT = """Ты разбираешь телефонный разгово�
   "more_unnamed": {{"yes": true/false, "quote": "<цитата или пусто>"}},
   "presented": {{"yes": true/false, "quote": "<цитата или пусто>"}},
   "clarified": {{"yes": true/false, "quote": "<цитата или пусто>"}},
+  "haggled": {{"yes": true/false, "quote": "<цитата сотрудника или пусто>", "new_amount": <число или 0>}},
   "prices": [{{"type": "<тип из списка>", "amount": <число рублей>,
                "unit": "смена|час|рейс|сутки|неизвестно", "quote": "<цитата>"}}],
   "busy": [{{"type": "<тип из списка>", "state": "занята|свободна",
@@ -120,6 +127,24 @@ OFFER_PROMPT = """Ты разбираешь телефонный разгово�
              "manager_asked": true/false, "quote": "<цитата>"}}],
   "counterpart": "исполнитель|заказчик|неясно",
   "sure": 0-100}}"""
+
+# Мусор распознавания (23.11.2026): на дорожке с тишиной или автоответчиком модель «читает» подсказку —
+# список слов («НДС, Техно-Ресурс, … асфальтоукладчик, газель с пирамидой») — и выдаёт его за речь менеджера.
+# Такой «разговор» нельзя пускать ни в разбор, ни в отчёты: из него рождаются выдуманные типы техники.
+_ECHO = re.compile(r"НДС,\s*Техно-?Ресурс|Техно-?Ресурс,\s*Санкт-Петербург,\s*смена|смена,\s*объект,\s*доставка,\s*аренда", re.I)
+_VOICEMAIL = re.compile(r"абонент (сейчас )?не может ответить|вне зоны действия|оставьте (свое |своё )?сообщение|после (звукового )?сигнала|"
+                        r"перезвонить позднее|номер не обслуживается|телефон выключен", re.I)
+
+
+def bogus_transcript(text: str | None, duration_sec: int | None = None) -> str:
+    """Причина, по которой расшифровка не годится для разбора, или пустая строка."""
+    t = text or ""
+    if _ECHO.search(t):
+        return "эхо подсказки распознавания"
+    if _VOICEMAIL.search(t) and (duration_sec or 0) < 45:
+        return "автоответчик или абонент недоступен"
+    return ""
+
 
 PRICE_UNITS = ("смена", "час", "рейс", "сутки", "неизвестно")
 BUSY_STATES = ("занята", "свободна")
@@ -328,9 +353,16 @@ def heard_types(transcript: str, allowed: list[str], *, api_key: str, model: str
                      "manager_asked": bool(item.get("manager_asked")),
                      "quote": quote_b})
 
+    # Торг: «да» только с цитатой из разговора и только если цену вообще называли.
+    haggle: dict[str, Any] = {}
+    hq = flag_quote("haggled")
+    if hq and prices:
+        haggle = {"quote": hq, "new_amount": _amount((data.get("haggled") or {}).get("new_amount")) or 0}
+
     return {"asked": asked, "has": has, "sure": data.get("sure"),
             "more_unnamed": quote if unnamed else "",
             "presented": flag_quote("presented"), "clarified": flag_quote("clarified"),
+            "haggle": haggle,
             "prices": prices, "busy": busy, "counterpart": counterpart}
 
 
@@ -391,6 +423,9 @@ def check_call(conn: sqlite3.Connection, settings: Settings, uid: str, path: Pat
     if not (text or "").strip():
         return {"uid": uid, "transcribed": True, "checked": False,
                 "note": "в записи нет речи"}
+    why = bogus_transcript(text, call.get("duration_sec"))
+    if why:
+        return {"uid": uid, "transcribed": True, "checked": False, "note": why}
     # Канал менеджеров продаж (require_supplier) отличает исполнителя от заказчика — Яндекс Lite
     # на этом ошибается (пробный прогон 15.11.2026), поэтому там Claude, если он включён.
     claude_engine = (require_supplier and settings.search_sales_engine == "claude"
@@ -444,6 +479,7 @@ def check_call(conn: sqlite3.Connection, settings: Settings, uid: str, path: Pat
         clarified=result.get("clarified") or "",
         prices_json=json.dumps(heard.get("prices") or [], ensure_ascii=False),
         busy_json=json.dumps(heard.get("busy") or [], ensure_ascii=False),
+        haggle_json=json.dumps(heard.get("haggle") or {}, ensure_ascii=False),
     )
     conn.commit()
     if result["missing"]:

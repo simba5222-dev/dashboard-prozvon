@@ -1,0 +1,11 @@
+[Unit]
+Description=Дашборд: вечерняя сверка плана звонков (по будням в 18:30)
+
+[Timer]
+# системное время МСК; к 18:30 звонки дня уже в базе (сбор идёт каждые несколько минут)
+OnCalendar=Mon..Fri *-*-* 18:30:00
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

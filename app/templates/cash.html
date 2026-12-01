@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Наличные — приходы из группы «Залоги»</title>
+<style>{% include '_pay_style.html' %}
+.cashwrap{padding:18px 22px}
+.cards{display:flex;gap:14px;flex-wrap:wrap;margin:0 0 16px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 18px;min-width:170px}
+.card b{display:block;font-size:22px;color:var(--money)}
+.card span{color:var(--ink2);font-size:13px}
+.note{color:var(--ink2);font-size:13px;margin:0 0 14px}
+table.c{border-collapse:collapse;width:100%;background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+table.c th,table.c td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);font-size:14px;vertical-align:top}
+table.c th{background:#f5f6f8;color:var(--ink2);font-weight:600;font-size:13px}
+table.c tr:nth-child(even) td{background:var(--zebra)}
+.amt{text-align:right;white-space:nowrap;font-weight:700;color:var(--money)}
+.tag{display:inline-block;padding:2px 9px;border-radius:10px;font-size:12px;font-weight:600;background:#e3f4e1;color:#1e7b1e}
+.tag.warn{background:#fff3dc;color:var(--warn)}
+.tag.cash{background:#e1ecff;color:#1f55c9}
+</style>
+</head>
+<body>
+<div class="nav">
+  <div class="logo">ТЕХНО<small>РЕСУРС</small></div>
+  <a class="on" href="#">Финансы</a>
+  <span class="sp"></span>
+</div>
+<div class="page"><div class="panel">
+  <div class="bar">
+    <div class="sections"><a href="{{ base }}/payments">Платежи</a><a href="{{ base }}/payments/invoices">Счета</a><a class="on" href="{{ base }}/payments/cash">Наличные</a></div>
+    <div class="sections" style="margin-top:6px"><a class="on" href="{{ base }}/payments/cash">Приходы из группы</a><a href="{{ base }}/payments/cash/bind">Привязка к сделкам</a></div>
+  </div>
+  <div class="cashwrap">
+    <p class="note">Приходы наличных из группы «ЗАЛОГИ 2.0» в Telegram. Только чтение: в группу ничего не пишется и не удаляется.
+      Платежи по безналу идут из 1С и показаны в разделе «Платежи». Данные обновлены: {{ loaded or 'ещё не загружались' }}.</p>
+    <div class="cards">
+      <div class="card"><b>{{ '{:,.0f}'.format(total).replace(',', ' ') }} ₽</b><span>приходов наличных{% if since %} с {{ since }}{% endif %}</span></div>
+      <div class="card"><b>{{ rows|length }}</b><span>записей</span></div>
+      <div class="card"><b>{{ no_note }}</b><span>без пояснения менеджера</span></div>
+    </div>
+    <form method="get" class="note">С даты: <input type="date" name="since" value="{{ since }}"> <button>Показать</button></form>
+    <table class="c">
+      <tr><th>Дата и время</th><th>Сумма</th><th>Вид</th><th>Кто пояснил</th><th>Тип</th><th>Пояснение менеджера</th><th>Заказчик</th><th>Исполнитель</th></tr>
+      {% for r in rows %}
+      <tr>
+        <td>{{ r.received_at[:16].replace('T', ' ') }}</td>
+        <td class="amt">{{ '{:,.0f}'.format(r.amount).replace(',', ' ') }} ₽</td>
+        <td><span class="tag cash">{{ r.kind }}</span>{% if r.way == 'наличными' %} <span class="tag">в сообщении «наличными»</span>{% endif %}</td>
+        <td>{% if r.manager %}{{ r.manager }}{% else %}<span class="tag warn">нет пояснения</span>{% endif %}</td>
+        <td>{{ r.op_type }}</td>
+        <td>{{ r.purpose }}</td>
+        <td>{{ r.customer }}</td>
+        <td>{{ r.executor }}{% if r.pay_way %} <span class="tag">{{ r.pay_way }}</span>{% endif %}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="8">Записей нет.</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+</div></div>
+</body>
+</html>

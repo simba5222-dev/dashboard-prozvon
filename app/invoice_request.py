@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import html
 import logging
+import os
 import re
 import sqlite3
 import time
@@ -36,7 +37,7 @@ def one(cur: Any) -> Any:
 
 DEAL_URL = "https://app.synergycrm.ru/deals/{}"
 DEDUP_MIN = 10
-CA_BUNDLE = Path("/home/claude/max/app/certs/russian_trusted.pem")
+CA_BUNDLE = Path(os.environ.get("DASH_MAX_CA", "/home/claude/max/app/certs/russian_trusted.pem"))   # корневой сертификат Минцифры для API MAX
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS invoice_requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

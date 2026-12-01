@@ -35,6 +35,7 @@ from fastapi.templating import Jinja2Templates
 
 from app.collector import SynergyClient
 from app.config import Settings
+from app.pay_rules import counts_as_paid
 from app.db import connect
 
 logger = logging.getLogger(__name__)
@@ -96,6 +97,7 @@ CREATE TABLE IF NOT EXISTS pay_cache (
     purpose TEXT, description TEXT, doc1c TEXT, deal_id TEXT, deal_number INTEGER, deal_name TEXT, deal_stage TEXT, deal_amount REAL,
     payer_id TEXT, payer_name TEXT, payer_inn TEXT, receiver_name TEXT, receiver_bank TEXT);
 CREATE TABLE IF NOT EXISTS pay_meta (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS pay_post (id INTEGER PRIMARY KEY AUTOINCREMENT, created TEXT NOT NULL, pid TEXT, payload TEXT NOT NULL, done INTEGER DEFAULT 0, error TEXT);
 CREATE TABLE IF NOT EXISTS pay_allocations (
     id INTEGER PRIMARY KEY AUTOINCREMENT, grp TEXT NOT NULL, ts TEXT NOT NULL, user TEXT, action TEXT NOT NULL, payment_id TEXT NOT NULL,
     deal_id TEXT, deal_number INTEGER, amount REAL, orig_amount REAL, new_payment_id TEXT, note TEXT, undone INTEGER DEFAULT 0);
@@ -112,6 +114,37 @@ CREATE TABLE IF NOT EXISTS pay_deals (id TEXT PRIMARY KEY, data TEXT NOT NULL, f
 PAY_COLS = ("id, number, op_at, created_at, updated_at, amount, direction, status, purpose, description, doc1c, deal_id, deal_number, deal_name, deal_stage, "
             "deal_amount, payer_id, payer_name, payer_inn, receiver_name, receiver_bank, invoice_id, invoice_number")
 INSERT_PAY = f"INSERT OR REPLACE INTO pay_cache ({PAY_COLS}) VALUES (" + ",".join("?" * 23) + ")"
+
+
+class _Timed:
+    """Обёртка клиента: пишет в журнал, сколько длился каждый запись/создание в CRM (чтения быстрые, ~0,4 с) и итог по операции.
+    Нужна, чтобы медленное место видно было цифрами, а не на глаз: «долго думает» — это сумма десятка запросов."""
+    _SLOW = 1.5
+
+    def __init__(self, cl: SynergyClient, tag: str = "") -> None:
+        self._cl, self.tag, self.calls = cl, tag, []
+
+    def __getattr__(self, name: str):
+        attr = getattr(self._cl, name)
+        if name not in ("get", "patch", "post", "post_once") or not callable(attr):
+            return attr
+
+        def timed(path, *a, **kw):
+            t = time.time()
+            try:
+                return attr(path, *a, **kw)
+            finally:
+                d = time.time() - t
+                self.calls.append((name, str(path).split("?")[0], d))
+                if name != "get" or d > self._SLOW:
+                    logger.info("CRM %s %s%s: %.1f с", name.upper(), str(path).split("?")[0], f" [{self.tag}]" if self.tag else "", d)
+        return timed
+
+    def summary(self) -> str:
+        w = [c for c in self.calls if c[0] != "get"]
+        slow = sorted(self.calls, key=lambda c: -c[2])[:3]
+        return (f"[{self.tag}] запросов {len(self.calls)} (записей {len(w)}), всего {sum(c[2] for c in self.calls):.1f} с; самые долгие: "
+                + "; ".join(f"{c[0].upper()} {c[1]} {c[2]:.1f} с" for c in slow))
 
 
 def _client(settings: Settings) -> SynergyClient:
@@ -412,6 +445,26 @@ def payments_page(request: Request):
     return TEMPLATES.TemplateResponse("payments.html", {"request": request, "base": base})
 
 
+@router.get("/payments/cash", response_class=HTMLResponse)
+def cash_page(request: Request, since: str = ""):
+    """Приходы наличных из группы «ЗАЛОГИ 2.0» (Telegram). Только показ: данные кладёт scripts/load_zalogi_cash.py, который
+    читает группу и ничего в неё не пишет."""
+    base = request.headers.get("x-forwarded-prefix", "").rstrip("/")
+    conn = _db(request.app.state.settings)
+    conn.row_factory = __import__("sqlite3").Row
+    try:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM zalogi_cash WHERE substr(received_at,1,10) >= ? ORDER BY received_at DESC",
+            (since or "0000-00-00",))]
+        loaded = (_one(conn, "SELECT max(loaded_at) FROM zalogi_cash") or [None])[0]
+    except Exception:   # noqa: BLE001 — таблицы ещё нет: загрузчик не запускали
+        rows, loaded = [], None
+    total = sum(r["amount"] or 0 for r in rows)
+    return TEMPLATES.TemplateResponse("cash.html", {"request": request, "base": base, "rows": rows, "total": total,
+                                                    "loaded": loaded, "since": since,
+                                                    "no_note": sum(1 for r in rows if not r["manager"])})
+
+
 # Колонки с фильтром «как в Excel»: выражение SQL, по которому берутся значения. Пустое значение — маркер EMPTY.
 EMPTY = "__empty__"
 COLS = {
@@ -516,6 +569,7 @@ def api_list(request: Request, tab: str = "wait", q: str = "", receiver: str = "
     settings: Settings = request.app.state.settings
     conn = _db(settings)
     ensure_background(settings)
+    resume_post(settings)
     if refresh:
         _bg["wake"].set()   # «обновить сейчас» — фоновый поток проснётся, запрос не ждёт
     if not _one(conn, "SELECT 1 FROM pay_meta WHERE k='synced'"):
@@ -602,7 +656,7 @@ def _deal_view(x: dict, inc: dict, sums: set[float], keys: set[str] = frozenset(
     pname = contact.get("as-string") or contact.get("name") or ""
     client = cname or (f"{pname} (контакт, компания в сделке не указана)" if pname else "")
     return {"id": x["id"], "number": a.get("number"), "client": client, "client_id": co.get("id") or "", "contact": contact.get("as-string") or contact.get("name") or "",
-            "transport": (inc.get(("transport-types", tt.get("id"))) or {}).get("name", ""), "rate": _num(cu.get(FIELD_RATE)),
+            "transport": (inc.get(("transport-types", tt.get("id"))) or {}).get("name", ""), "rate": _num(cu.get(FIELD_RATE)), "hours_z": _num(cu.get("custom-11379")),
             "address": (cu.get(FIELD_ADDRESS) or "").strip(),
             "start": str(cu.get(FIELD_START) or "")[:10], "end": str(cu.get(FIELD_END) or "")[:10], "name": (a.get("name") or "").strip(), "created": (a.get("created-at") or "")[:10], "stage": stage,
             "manager": " ".join(filter(None, [resp.get("last-name"), (resp.get("first-name") or "")[:1] + "." if resp.get("first-name") else ""])),
@@ -809,7 +863,7 @@ async def api_inv_set_deal(request: Request, iid: str):
 
 def _inv_set_deal(settings: Settings, iid: str, body: dict) -> dict:
     conn = _db(settings)
-    cl = _client(settings)
+    cl = _Timed(_client(settings), f"счёт {iid}")
     deal_id = body.get("deal_id")
     user = str(body.get("user") or "").strip()[:60] or "не указано"
     cur = cl.get(f"invoices/{iid}", include="deal")["data"]
@@ -823,6 +877,18 @@ def _inv_set_deal(settings: Settings, iid: str, body: dict) -> dict:
     conn.execute("INSERT INTO pay_allocations (grp,ts,user,action,payment_id,deal_id,invoice_id,note) VALUES (?,?,?,?,?,?,?,?)",
                  (uuid.uuid4().hex[:12], _now(), user, "inv_deal", "", str(deal_id or ""), iid, f"было: {old or '—'}"))
     conn.commit()
+    if deal_id:   # автосчёт: PDF по данным 1С (режим показа — только владельцу), в фоне
+        try:
+            from app import invoice_auto
+            invoice_auto.on_bound(settings, iid, deal_id, user)
+        except Exception:   # noqa: BLE001 — помощнику это мешать не должно
+            logger.exception("автосчёт: запуск")
+    if getattr(settings, "pay_post_async", False):
+        conn.execute("UPDATE inv_cache SET deal_id=?, deal_number=COALESCE(?, deal_number) WHERE id=?",
+                     (str(deal_id) if deal_id else None, body.get("number"), iid))
+        conn.commit()
+        _queue_tail(conn, settings, "", [], [iid])     # пересчёт остатка счёта и обновление кэша — в фоне
+        return {"ok": True, "async": True}
     _touch_invoice(cl, iid)
     _refresh_invoice_rows(cl, conn, [iid])
     return {"ok": True}
@@ -900,7 +966,7 @@ def _recount_deal(cl: SynergyClient, deal_id: str, conn=None) -> float:
     total = 0.0
     for p in rows:
         a = p["attributes"]
-        if a.get("direction") == "income" and a.get("status") == "executed":
+        if counts_as_paid(a):
             total += float(a.get("amount") or 0)
     if conn is not None:
         from app.period_close import adjustment_sum
@@ -1013,7 +1079,7 @@ def _allocate(settings: Settings, pid: str, body: dict) -> dict:
 
 
 def _allocate_locked(settings: Settings, conn, pid: str, body: dict) -> dict:
-    cl = _client(settings)
+    cl = _Timed(_client(settings), f"разнос {pid}")
     user = str(body.get("user") or "").strip()[:60] or "не указано"
     parts = [{"deal_id": str(p["deal_id"]), "amount": round(float(p["amount"]), 2), "number": p.get("number"), "invoice_id": str(p.get("invoice_id") or ""),
               "invoice_number": p.get("invoice_number") or ""} for p in body.get("parts") or [] if float(p.get("amount") or 0) > 0]
@@ -1111,6 +1177,17 @@ def _allocate_locked(settings: Settings, conn, pid: str, body: dict) -> dict:
             conn.execute("UPDATE pay_allocations SET inv_deal_set=1 WHERE grp=? AND invoice_id=? AND action='part'", (grp, p["invoice_id"]))
     conn.execute("DELETE FROM pay_flags WHERE payment_id=?", (pid,))
     conn.commit()
+    if getattr(settings, "pay_post_async", False):
+        # Главное сделано: платёж проведён и привязан. Пересчёт сумм сделок и счетов (каждая запись в Synergy занимает секунды из-за
+        # его сценариев) уходит в фон: помощник сразу берёт следующий платёж. Очередь лежит в базе — перезапуск её не теряет.
+        for p in parts:                      # счёт в списке сразу показывает сделку, точный остаток подтянет фон
+            if p.get("invoice_id"):
+                conn.execute("UPDATE inv_cache SET deal_id=?, deal_number=? WHERE id=?", (p["deal_id"], p.get("number"), p["invoice_id"]))
+        conn.commit()
+        _refresh_rows(cl, conn, [pid, *created])
+        _queue_post(conn, settings, pid, parts)
+        logger.info("разнос %s готов для помощника: %s", pid, cl.summary())
+        return {"ok": True, "group": grp, "created": created, "rest": rest, "paid": {}, "async": True}
     sums = {}
     for p in parts:
         try:
@@ -1122,7 +1199,75 @@ def _allocate_locked(settings: Settings, conn, pid: str, body: dict) -> dict:
         _touch_invoice(cl, iid)
     _refresh_invoice_rows(cl, conn, [p["invoice_id"] for p in parts if p.get("invoice_id")])
     _refresh_rows(cl, conn, [pid, *created])
+    logger.info("разнос %s: %s", pid, cl.summary())
     return {"ok": True, "group": grp, "created": created, "rest": rest, "paid": sums}
+
+
+_POST_RUNNING: set[int] = set()
+_POST_LOCK = threading.Lock()
+
+
+def _queue_post(conn, settings: Settings, pid: str, parts: list[dict]) -> None:
+    _queue_tail(conn, settings, pid, [p["deal_id"] for p in parts], sorted({p["invoice_id"] for p in parts if p.get("invoice_id")}))
+
+
+def _queue_tail(conn, settings: Settings, pid: str, deals: list[str], invoices: list[str]) -> None:
+    payload = json.dumps({"deals": deals, "invoices": invoices})
+    cur = conn.execute("INSERT INTO pay_post (created, pid, payload, done) VALUES (?,?,?,0)", (_now(), pid, payload))
+    conn.commit()
+    threading.Thread(target=_run_post, args=(settings, cur.lastrowid), daemon=True, name=f"pay-post-{cur.lastrowid}").start()
+
+
+def _run_post(settings: Settings, row_id: int) -> None:
+    """Хвост разноса: пересчёт «Суммы платежей» сделок, обновление сведений о сделках, пересчёт и обновление счетов."""
+    with _POST_LOCK:
+        if row_id in _POST_RUNNING:
+            return
+        _POST_RUNNING.add(row_id)
+    err: list[str] = []
+    try:
+        conn = _db(settings)
+        row = _one(conn, "SELECT pid, payload, done FROM pay_post WHERE id=?", (row_id,))
+        if not row or row["done"]:
+            return
+        data = json.loads(row["payload"])
+        cl = _Timed(_client(settings), f"хвост {row['pid']}")
+        for did in data["deals"]:
+            try:
+                _recount_deal(cl, did, conn)
+            except Exception as e:   # noqa: BLE001 — таймер dashboard-deal-payments досчитает
+                err.append(f"сумма сделки {did}: {str(e)[:80]}")
+                logger.exception("хвост разноса: пересчёт суммы сделки %s", did)
+        try:
+            deal_info(cl, conn, data["deals"], force=True)
+        except Exception as e:   # noqa: BLE001
+            err.append(f"сведения о сделках: {str(e)[:80]}")
+        for iid in data["invoices"]:
+            _touch_invoice(cl, iid)
+        try:
+            _refresh_invoice_rows(cl, conn, data["invoices"])
+        except Exception as e:   # noqa: BLE001
+            err.append(f"счета: {str(e)[:80]}")
+        conn.execute("UPDATE pay_post SET done=1, error=? WHERE id=?", ("; ".join(err) or None, row_id))
+        conn.commit()
+        logger.info("хвост разноса %s завершён: %s", row["pid"], cl.summary())
+    except Exception:   # noqa: BLE001
+        logger.exception("хвост разноса %s не выполнен: останется в очереди и будет повторён", row_id)
+    finally:
+        with _POST_LOCK:
+            _POST_RUNNING.discard(row_id)
+
+
+def resume_post(settings: Settings) -> None:
+    """Недоделанные хвосты (сервис перезапускали посреди работы) запускаем заново. Вызывается при обновлении списка платежей."""
+    try:
+        conn = _db(settings)
+        for (rid,) in conn.execute("SELECT id FROM pay_post WHERE done=0 AND created < ? ORDER BY id LIMIT 5",
+                                   (datetime.fromtimestamp(time.time() - 120).strftime("%Y-%m-%dT%H:%M:%S"),)).fetchall():
+            if rid not in _POST_RUNNING:
+                threading.Thread(target=_run_post, args=(settings, rid), daemon=True, name=f"pay-post-{rid}").start()
+    except Exception:   # noqa: BLE001
+        logger.exception("повтор хвостов разноса")
 
 
 def _undo(settings: Settings, pid: str, body: dict) -> dict:
@@ -1132,7 +1277,7 @@ def _undo(settings: Settings, pid: str, body: dict) -> dict:
 
 
 def _undo_locked(settings: Settings, conn, pid: str, body: dict) -> dict:
-    cl = _client(settings)
+    cl = _Timed(_client(settings), f"отмена {pid}")
     user = str(body.get("user") or "").strip()[:60] or "не указано"
     head = _one(conn, "SELECT * FROM pay_allocations WHERE payment_id=? AND action='allocate' AND undone=0 ORDER BY id DESC LIMIT 1", (pid,))
     if not head:
@@ -1174,6 +1319,13 @@ def _undo_locked(settings: Settings, conn, pid: str, body: dict) -> dict:
     conn.execute("UPDATE pay_allocations SET undone=1 WHERE grp=?", (grp,))
     conn.execute("INSERT INTO pay_allocations (grp,ts,user,action,payment_id,amount) VALUES (?,?,?,?,?,?)", (grp, _now(), user, "undo", pid, head["orig_amount"]))
     conn.commit()
+    if getattr(settings, "pay_post_async", False):
+        conn.execute("DELETE FROM pay_cache WHERE id IN (%s)" % ",".join("?" * len(others)), tuple(o["new_payment_id"] for o in others)) if others else None
+        conn.commit()
+        _refresh_rows(cl, conn, [pid])
+        _queue_tail(conn, settings, pid, [d for d in deals if d], [])      # пересчёт сумм сделок — в фоне
+        logger.info("отмена разноса %s: %s", pid, cl.summary())
+        return {"ok": True, "async": True}
     for d in deals:
         try:
             _recount_deal(cl, d, conn)

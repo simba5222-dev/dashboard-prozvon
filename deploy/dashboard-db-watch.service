@@ -1,0 +1,11 @@
+[Unit]
+Description=Сторож базы дашборда: размер журнала записи и блокировки (только проверка)
+OnFailure=dashboard-db-watch-alert.service
+
+[Service]
+Type=oneshot
+User=claude
+Group=claude
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/.venv/bin/python /home/claude/dashboard/scripts/db_watch.py
+TimeoutStartSec=120

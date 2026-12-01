@@ -1,0 +1,11 @@
+[Unit]
+Description=Копия ежедневного отчёта по менеджерам на Mac владельца (папка ОТЧЕТ ПО МЕНЕДЖЕРАМ)
+After=dashboard-managers-daily.service
+OnFailure=dashboard-managers-daily-mac-alert.service
+
+[Service]
+Type=oneshot
+User=agent
+Group=agent
+UMask=0002
+ExecStart=/bin/bash -c 'mountpoint -q /home/agent/mac/Documents && D="/home/agent/mac/Documents/ОТЧЕТ ПО МЕНЕДЖЕРАМ" && install -D -m 644 /home/claude/dashboard/data/reports/managers_daily.xlsx "$D/Отчёт по менеджерам (ежедневный).xlsx" && install -D -m 644 /home/claude/dashboard/data/reports/suppliers_not_in_crm.xlsx "$D/Исполнители и техника, которых нет в CRM.xlsx"'

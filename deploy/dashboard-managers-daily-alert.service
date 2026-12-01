@@ -1,0 +1,8 @@
+[Unit]
+Description=Сторож: ежедневный отчёт по менеджерам не собрался или не отправился
+
+[Service]
+Type=oneshot
+User=claude
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/.venv/bin/python /home/claude/dashboard/scripts/notify_telegram.py "Ежедневный отчёт по менеджерам не отправился (dashboard-managers-daily). Смотреть: journalctl -u dashboard-managers-daily"

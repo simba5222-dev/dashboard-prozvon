@@ -1,6 +1,7 @@
 [Unit]
 Description=Дашборд: поиск техники менеджерами продаж — разбор звонков исполнителям, привязка к заявкам, предложения по карточкам транспорта
 After=network-online.target
+OnFailure=dashboard-search-sales-alert.service
 
 [Service]
 Type=oneshot

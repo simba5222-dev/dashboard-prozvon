@@ -1,0 +1,11 @@
+[Unit]
+Description=Приходы наличных из группы «ЗАЛОГИ 2.0» в журнал привязки (только чтение группы)
+OnFailure=dashboard-zalogi-cash-alert.service
+
+[Service]
+Type=oneshot
+User=claude
+Group=claude
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/scripts/pull_zalogi_cash.sh
+TimeoutStartSec=5min

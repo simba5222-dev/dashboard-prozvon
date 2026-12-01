@@ -365,8 +365,8 @@ def deliver_pending(conn: sqlite3.Connection, mx: Max, client: Any, chat_id: str
             if uid_max is None:
                 if not one(conn.execute("SELECT 1 FROM max_state WHERE key = ?", (f"warned:{mid}",))):
                     mx.send(chat_id=chat_id, reply_mid=mid,
-                            text=f"⏳ {short(name)} ещё не подключил бота: пусть откроет личный чат с «Techno-res» "
-                                 f"и выберет себя в списке. Счёт отправится сам.")
+                            text=f"⏳ {short(name)} ещё не подключил бота: пусть откроет личный чат с «Techno-res», "
+                                 f"нажмёт «Старт» и отправит свой номер телефона. Счёт отправится сам.")
                     conn.execute("INSERT OR REPLACE INTO max_state (key, value) VALUES (?, '1')", (f"warned:{mid}",))
                     conn.commit()
                 continue
