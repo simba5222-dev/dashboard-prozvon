@@ -218,3 +218,11 @@ def test_recount_and_period_close_ignore_deposit_and_delta_marks(monkeypatch):
     assert pu._recount_deal(cl, "77") == 52200.0 and patched == [{pu.FIELD_PAID: 52200.0}]            # 1 000 + 51 200: залог и сама дельта не считаются
     assert pc.paid_income(pays) == 52200.0
     assert [p["id"] for p in pays if pay_rules.counts_as_paid(p["attributes"])] == [1, 4]
+
+
+def test_leftover_test_rows_are_purged(env):
+    c, ops, *_ = env
+    conn = sqlite3.connect(env[4].db_path)
+    conn.execute("INSERT INTO cash_ops (src, msg_id, received_at, amount, op_type) VALUES ('test', -1, '2026-12-01T09:00', 1, 'Оплата')"); conn.commit()
+    rows = c.get("/payments/cash/api/ops").json()["rows"]
+    assert all(o["src"] == "group" for o in rows) and len(rows) == 5

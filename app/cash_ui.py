@@ -48,6 +48,7 @@ def _ensure(conn) -> None:
         conn.execute("ALTER TABLE cash_ops ADD COLUMN pay_ids TEXT")
     except Exception:   # noqa: BLE001 — колонка уже есть
         pass
+    conn.execute("DELETE FROM cash_ops WHERE src = 'test'")   # остатки пробного стенда (до 01.12.2026): настоящих тестовых приходов в журнале быть не должно
     conn.commit()
 
 
