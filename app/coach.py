@@ -213,8 +213,15 @@ def day_summary(rows: list[dict[str, Any]], stats: dict[str, Any], dept: str, *,
         if a.get("needs_owner"):
             lines.append(f"  подключить руководителя: {a['needs_owner']} (менеджер сам предложил: {'да' if a.get('owner_offered') else 'нет'})")
     static = DAY_HEAD.format(role=ROLE[dept]) + "\n\n" + DAY_BODY[dept] + DAY_TAIL.replace("{{", "{").replace("}}", "}")
-    raw = спросить_claude_с_кэшем(static, "\n".join(lines), api_key=api_key, model=model, kind="тренер-день", max_tokens=4000)
-    return str(raw.get("report") or "") if isinstance(raw, dict) else ""
+    # Сводка по большому дню (50+ разобранных звонков) не помещалась в 4000 токенов: ответ обрывался, JSON не разбирался и в отчёт уходила пустота (01.12.2026 у Ткачевина, раньше 25.11).
+    # Поэтому: больший лимит и таймаут, повтор с ещё большим лимитом, а если сводки всё равно нет — ошибка (отчёт без разбора молча уходить не должен: сработает сторож).
+    for max_tokens in (8000, 16000):
+        raw = спросить_claude_с_кэшем(static, "\n".join(lines), api_key=api_key, model=model, kind="тренер-день", max_tokens=max_tokens, timeout_sec=300.0)
+        report = str(raw.get("report") or "") if isinstance(raw, dict) else ""
+        if report.strip():
+            return report
+        logger.warning("сводка дня пустая при лимите %s токенов (ответ обрезан или не разобран), повтор", max_tokens)
+    raise RuntimeError("Claude не вернул сводку дня (ответ обрезан или не разобран): отчёт без разбора не отправляем")
 
 
 def ensure_tables(conn: sqlite3.Connection) -> None:
