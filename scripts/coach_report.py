@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Тренерский отчёт по Ткачевину и Никитину: разбор каждого звонка и сводка дня для руководителя.
+"""Тренерский отчёт по Ткачевину, Никитину и Кудрину: разбор каждого звонка и сводка дня для руководителя.
 
     sudo -u claude .venv/bin/python scripts/coach_report.py --date 2026-11-17            пробный прогон, печатает сводку
     sudo -u claude .venv/bin/python scripts/coach_report.py --date 2026-11-17 --apply    и отправляет в Telegram «Сторож звонков»
@@ -30,7 +30,7 @@ from app.config import get_settings  # noqa: E402
 from app.db import connect  # noqa: E402
 
 logger = logging.getLogger(__name__)
-LOGINS = ("ткачевин", "никитин")
+LOGINS = ("ткачевин", "никитин", "кудрин")
 BASE_URL = "https://72-56-25-105.nip.io/dashboard"   # за логином и паролем дашборда
 MIN_TALK_SEC = 20
 TZ_HOURS = 3   # started_at в базе — UTC, отчёт по Москве (settings.timezone_offset_hours)

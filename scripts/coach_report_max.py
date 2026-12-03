@@ -26,7 +26,7 @@ import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-LOGINS = ("ткачевин", "никитин")
+LOGINS = ("ткачевин", "никитин", "кудрин")
 MARK = ROOT / "data" / "coach_max_sent.json"
 DB = ROOT / "data" / "dashboard.db"
 MAX_LEN = 3800
@@ -142,7 +142,7 @@ def main() -> int:
         return 0
     except Exception as exc:  # noqa: BLE001
         if a.apply:
-            notify(f"Отчёты по Ткачевину и Никитину за {a.date} в MAX не отправились: {type(exc).__name__}: {str(exc)[:200]}")
+            notify(f"Отчёты по менеджерам за {a.date} в MAX не отправились: {type(exc).__name__}: {str(exc)[:200]}")
         raise
 
 

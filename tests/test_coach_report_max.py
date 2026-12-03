@@ -145,3 +145,16 @@ def test_short_calls_do_not_make_a_report_mandatory(env):
     add, run, sent, notes, tmp = env
     add.call("ткачевин", 8); add.call("никитин", 19)                                         # только короткие: отчёта не ждём
     assert run("--check") == 0 and notes == []
+
+
+def test_kudrin_is_third_in_order_and_checked(env):
+    """С 03.12.2026 отчёт ведётся и по Кудрину: уходит третьим, сторож ждёт его, если он говорил."""
+    add, run, sent, notes, tmp = env
+    add("кудрин", "Отчёт Кудрин"); add("никитин", "Отчёт Никитин"); add("ткачевин", "Отчёт Ткачевин")
+    assert run("--apply") == 0 and sent == ["Отчёт Ткачевин", "Отчёт Никитин", "Отчёт Кудрин"]
+    assert run("--check") == 0 and notes == []
+    add.call("кудрин", 90, "2026-12-02")
+    DAY2 = "2026-12-02"
+    import sys as _s
+    _s.argv = ["coach_report_max.py", "--date", DAY2, "--check"]
+    assert crm.main() == 1 and "кудрин" in notes[0]                                         # звонки были, отчёта нет

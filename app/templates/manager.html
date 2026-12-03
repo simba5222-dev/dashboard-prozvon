@@ -6,10 +6,14 @@
   <h1>{{ manager.display_name if manager else vats_login }}</h1>
   <span class="date">{{ day }}</span>
 </div>
+{% if manager_view %}
+<p class="crumbs">логин в ВАТС <code>{{ vats_login }}</code></p>
+{% else %}
 <p class="crumbs"><a href="{{ base }}/?day={{ day }}">← ко всем менеджерам</a> ·
   <a href="{{ base }}/report?manager={{ vats_login }}&day={{ day }}">развёрнутый отчёт</a> ·
   <a href="{{ base }}/manager/{{ vats_login }}/messenger-sends">рассылка в мессенджерах</a> ·
   логин в ВАТС <code>{{ vats_login }}</code></p>
+{% endif %}
 
 <div class="card">
   <div class="card-head">
@@ -47,7 +51,8 @@
           {% else %}{{ c.orders_count }}<span class="dim">/{{ c.deals_count }}</span>{% endif %}
         </td>
         <td class="num">
-          {% if c.has_transcript %}<a href="{{ base }}/call/{{ c.uid }}">разбор</a>
+          {% if manager_view %}{# личный вход: страница разбора звонка закрыта (там оценки руководителя, пароля на неё нет) #}
+          {% elif c.has_transcript %}<a href="{{ base }}/call/{{ c.uid }}">разбор</a>
           {% elif not short %}<a href="{{ base }}/call/{{ c.uid }}" class="dim">открыть</a>{% endif %}
         </td>
       </tr>
