@@ -41,6 +41,8 @@ from app.db import connect
 logger = logging.getLogger(__name__)
 router = APIRouter()
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+from app import shadow as _shadow   # noqa: E402
+_shadow.register(TEMPLATES)
 
 DATA = Path(__file__).resolve().parents[1] / "data" / "payments"
 FIELD_PAID = "custom-30778"      # «Сумма платежей» сделки
@@ -349,6 +351,9 @@ def _bg_loop(settings: Settings) -> None:
         _bg["wake"].clear()
 
 
+_GONE: set[str] = set()   # компании, которых в CRM уже нет (404): прогрев их пропускает до перезапуска
+
+
 def _warm(cl: SynergyClient, conn, budget: int = 12) -> None:
     """Прогрев копии для карточек: компании неразнесённых платежей и неоплаченных счетов, самые «старые» копии первыми."""
     pairs: dict[str, str] = {}
@@ -362,14 +367,23 @@ def _warm(cl: SynergyClient, conn, budget: int = 12) -> None:
         h = [_RAW.get(("cdeals", cid, 1)), _RAW.get(("cinv", cid, 1))]
         return min((now - x[0] for x in h if x), default=1e9) if all(h) else 1e9
 
-    todo = sorted((c for c in pairs if age(c) > WARM_AGE), key=age, reverse=True)[:budget]
+    todo = sorted((c for c in pairs if c not in _GONE and age(c) > WARM_AGE), key=age, reverse=True)[:budget]
     for cid in todo:
-        ids = [cid]
-        if pairs[cid]:
-            ids += [x["id"] for x in _companies_by_inn(cl, pairs[cid], force=age(cid) > 3000) if x["id"] != cid and x["attributes"].get("inn") == pairs[cid]]
-        for c in ids[:6]:
-            _company_deals(cl, c, set(), frozenset(), force=True)
-            _client_invoices(cl, [c], set(), force=True)
+        try:
+            ids = [cid]
+            if pairs[cid]:
+                ids += [x["id"] for x in _companies_by_inn(cl, pairs[cid], force=age(cid) > 3000) if x["id"] != cid and x["attributes"].get("inn") == pairs[cid]]
+            for c in ids[:6]:
+                _company_deals(cl, c, set(), frozenset(), force=True)
+                _client_invoices(cl, [c], set(), force=True)
+        except httpx.HTTPStatusError as exc:
+            # 02.12.2026: компания 98934 удалена в CRM — её 404 обрывал прогрев целиком, каждые 40 секунд, 2000 раз подряд, а остальные карточки так и не прогревались.
+            # Компании, которой нет (404), больше не трогаем и идём дальше; временные сбои (429, 5xx) по-прежнему прерывают круг — следующий попробует снова.
+            if exc.response.status_code == 404:
+                _GONE.add(cid)
+                logger.warning("прогрев: компании %s в CRM нет (404) — больше не трогаем", cid)
+                continue
+            raise
 
 
 def ensure_background(settings: Settings) -> None:
@@ -1068,6 +1082,9 @@ async def _run(request: Request, fn):
         return res
     except _UserError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
+    except _shadow.ShadowWriteBlocked:
+        logger.warning("разноска платежа: запись заблокирована теневым режимом")
+        return JSONResponse({"error": _shadow.user_message(), "shadow": True}, status_code=409)    # не «ошибка 500»: так задумано, человеку нужно сказать, где работать
     except Exception as exc:   # noqa: BLE001
         logger.exception("разноска платежа: ошибка")
         return JSONResponse({"error": f"Ошибка: {exc}"}, status_code=500)

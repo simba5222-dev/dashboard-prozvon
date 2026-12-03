@@ -22,6 +22,7 @@ import httpx
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from app.payments_ui import _shadow
 from app.payments_ui import (FIELD_DEAL_SUM, FIELD_PAID, FIELD_RATE, TEMPLATES, _cached, _client, _company_deals, _create_payment, _db, _deal_view, _delete, _now, _num, _one,
                              _queue_tail, _run, _sel, _UserError, deal_payments)
 
@@ -294,6 +295,10 @@ async def api_bind(request: Request, oid: int):
                              (json.dumps(ids), deal["id"], str(deal.get("number") or ""), deal["name"], "создана только запись о дельте, приход не создан: нажмите «Отменить привязку» и повторите", oid))
             else:
                 conn.execute("UPDATE cash_ops SET status='new' WHERE id=?", (oid,))
+            conn.commit()
+            raise
+        except _shadow.ShadowWriteBlocked:      # теневой копии писать в CRM нельзя: ничего не создано, операция снова «новая» (а не «частично, проверьте в CRM»)
+            conn.execute("UPDATE cash_ops SET status='new' WHERE id=?", (oid,))
             conn.commit()
             raise
         except Exception as exc:   # noqa: BLE001 — неопределённый ответ: оставляем замок и сообщаем, проверить в CRM

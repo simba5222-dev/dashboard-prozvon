@@ -33,6 +33,8 @@ from app.db import connect
 logger = logging.getLogger("uat_test")
 router = APIRouter()
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+from app import shadow as _shadow   # noqa: E402
+_shadow.register(TEMPLATES)
 
 VAT_PCT = 22.0
 GROUPS = ("РОП-СПБ", "РОП-МСК", "М-СПБ", "М-МСК")

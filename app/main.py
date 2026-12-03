@@ -59,6 +59,8 @@ from app.stats import (  # noqa: F401
 
 logger = logging.getLogger(__name__)
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+from app import shadow as _shadow   # noqa: E402
+_shadow.register(TEMPLATES)
 
 
 @asynccontextmanager
