@@ -757,7 +757,7 @@ def upsert_manager(conn: sqlite3.Connection, **row: Any) -> None:
         ON CONFLICT (vats_login) DO UPDATE SET
             display_name = excluded.display_name,
             synergy_user = excluded.synergy_user,
-            plan_calls   = excluded.plan_calls,
+            plan_calls   = COALESCE(excluded.plan_calls, managers.plan_calls),
             active       = excluded.active,
             dept         = excluded.dept
         """,

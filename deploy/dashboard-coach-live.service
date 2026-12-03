@@ -1,0 +1,12 @@
+[Unit]
+Description=Дашборд: разбор сегодняшних разговоров Кудрина для личного дашборда (проблемные места), без сводки и без отправки
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=claude
+Group=claude
+UMask=0002
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/bin/sh -c '/home/claude/dashboard/.venv/bin/python scripts/coach_report.py --login кудрин --date "$(date +%%F)" --no-summary'
+TimeoutStartSec=20min

@@ -1,0 +1,68 @@
+{# Личный дашборд менеджера: план, задачи, заявки, сделки, проблемные места. Данные — app/manager_board.py #}
+{% set c = board.calls %}
+<p class="crumbs" style="margin-bottom:12px"><a href="?day={{ prev_day }}">← {{ prev_day }}</a> · <a href="?day={{ next_day }}">{{ next_day }} →</a></p>
+{% if board.crm_error %}<p class="banner">{{ board.crm_error }}</p>{% endif %}
+
+<div class="card">
+  <div class="card-head"><h2>План звонков</h2><span class="sub">исходящие за день, план {{ c.plan }}</span></div>
+  <div class="tiles">
+    <div class="tile {{ 'good' if c.diff >= 0 else ('mid' if c.percent >= 60 else 'bad') }}"><div class="n">{{ c.made }} <span class="dim" style="font-size:15px">из {{ c.plan }}</span></div>
+      <div class="l">звонков сделано</div><div class="bar"><i class="{{ 'over' if c.diff >= 0 else 'under' }}" style="width:{{ c.percent }}%"></i></div></div>
+    <div class="tile {{ 'good' if c.diff >= 0 else 'bad' }}"><div class="n">{{ '+' if c.diff > 0 }}{{ c.diff }}</div><div class="l">{{ 'выше плана' if c.diff > 0 else ('план выполнен' if c.diff == 0 else 'отклонение от плана, осталось ' ~ c.left) }}</div></div>
+    <div class="tile"><div class="n">{{ c.talks }}</div><div class="l">разговоров от {{ threshold }} с · {{ c.talk_min }} мин</div></div>
+    <div class="tile"><div class="n">{{ c.short }}</div><div class="l">недозвонов и коротких</div></div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head"><h2>Задачи, заявки, сделки</h2><span class="sub">данные CRM обновляются раз в 5 минут</span></div>
+  <div class="tiles">
+    {% if board.tasks %}
+    <div class="tile"><div class="n">{{ board.tasks.made }}</div><div class="l">задач поставлено за день</div></div>
+    <div class="tile {{ 'bad' if board.tasks.overdue else 'good' }}"><div class="n">{{ board.tasks.overdue }}</div><div class="l">просрочено · открытых ещё {{ board.tasks.open }}</div></div>
+    {% else %}<div class="tile"><div class="n dim">—</div><div class="l">задачи: нет данных из CRM</div></div>{% endif %}
+    <div class="tile {{ 'good' if board.orders.count }}"><div class="n">{{ board.orders.count }}</div><div class="l">заявок создано за день</div></div>
+    {% if board.deals %}
+    <div class="tile"><div class="n">{{ board.deals.count }}</div><div class="l">сделок в работе, тронутых за день</div></div>
+    {% else %}<div class="tile"><div class="n dim">—</div><div class="l">сделки: нет данных из CRM</div></div>{% endif %}
+  </div>
+  <div class="card-body">
+    {% if board.deals and board.deals.by_equipment %}
+    <p style="margin:0 0 8px"><b>Сделки по технике:</b>
+      {% for name, n in board.deals.by_equipment %}{{ name }} — {{ n }}{{ ', ' if not loop.last }}{% endfor %}</p>
+    {% endif %}
+    {% if board.orders.rows %}
+    <p style="margin:0 0 8px"><b>Заявки:</b>
+      {% for o in board.orders.rows %}№{{ o.number }} {{ o.equipment }} ({{ o.time }}){{ '; ' if not loop.last }}{% endfor %}</p>
+    {% endif %}
+    {% if board.tasks and board.tasks.late %}
+    <p style="margin:12px 0 6px;color:var(--stop)"><b>Просроченные задачи ({{ board.tasks.overdue }}), последние по сроку:</b></p>
+    <table>
+      {% for t in board.tasks.late %}<tr><td class="mono" style="white-space:nowrap">до {{ t.due }}</td><td>{{ t.name }}</td><td>{{ t.client }}</td></tr>{% endfor %}
+    </table>
+    {% endif %}
+  </div>
+</div>
+
+{% set p = board.problems %}
+<div class="card">
+  <div class="card-head"><h2>Проблемные места в разговорах</h2>
+    <span class="sub">разобрано {{ p.analysed }} · с замечаниями {{ p.calls|length }}{% if p.lost %} · упущено шансов {{ p.lost }}{% endif %}</span></div>
+  <div class="card-body">
+    {% if p.weak %}<p style="margin:0 0 12px">Чаще всего не получается: {% for name, n in p.weak %}<b>{{ name }}</b> ({{ n }}){{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
+    {% for x in p.calls %}
+    <div style="border-left:4px solid {{ 'var(--stop)' if x.lost else 'var(--warn)' }};background:{{ 'var(--stop-soft)' if x.lost else 'var(--warn-soft)' }};padding:10px 14px;margin:0 0 12px;border-radius:2px">
+      <div style="font-size:12.5px;color:var(--ink-3)">{{ x.time }} · {{ x.phone }} · {{ x.sec }} с{% if x.lost %} · <b style="color:var(--stop)">упущена возможность</b>{% endif %}</div>
+      <div style="margin:4px 0 8px">{{ x.summary }}</div>
+      {% for b in x.bad %}
+      <div style="margin:0 0 8px"><b>{{ b.what }}</b>
+        {% if b.quote %}<div style="color:var(--ink-2);font-style:italic">«{{ b.quote }}»</div>{% endif %}
+        {% if b.better %}<div style="color:var(--ok)">Лучше: {{ b.better }}</div>{% endif %}</div>
+      {% endfor %}
+      {% if x.attention %}<div style="color:var(--stop)">⚠ {{ x.attention }}</div>{% endif %}
+    </div>
+    {% else %}
+    <p class="dim" style="margin:0">{% if p.analysed %}По разобранным разговорам замечаний нет.{% else %}Разбор разговоров за этот день ещё не готов: он обновляется в течение дня, после расшифровки звонка.{% endif %}</p>
+    {% endfor %}
+  </div>
+</div>

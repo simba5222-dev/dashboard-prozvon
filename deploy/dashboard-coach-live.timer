@@ -1,0 +1,9 @@
+[Unit]
+Description=Дашборд: разбор разговоров Кудрина в течение дня (каждые 20 минут по будням, 09:00–20:00)
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09..20:00,20,40:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

@@ -470,6 +470,9 @@ async def today(request: Request, day: str | None = None) -> Any:
     return TEMPLATES.TemplateResponse("today.html", ctx)
 
 
+BOARD_LOGINS = ("кудрин",)      # личный дашборд менеджера (план, задачи, заявки, сделки, проблемные места): владельцу виден и на /manager/кудрин
+
+
 @app.get("/manager/{vats_login}", response_class=HTMLResponse)
 async def manager_day(request: Request, vats_login: str, day: str | None = None) -> Any:
     settings: Settings = request.app.state.settings
@@ -486,6 +489,13 @@ async def manager_day(request: Request, vats_login: str, day: str | None = None)
         "card_fields": CARD_FIELDS,
         "threshold": settings.talk_threshold_sec,
     })
+    if ctx["manager_view"] or vats_login in BOARD_LOGINS:
+        from starlette.concurrency import run_in_threadpool
+        from app import collector as co, manager_board
+        client = co.SynergyClient(base_url=settings.synergy_url, token=settings.synergy_api_token) if settings.synergy_configured else None
+        ctx["board"] = await run_in_threadpool(manager_board.build, conn, settings, vats_login, current, client)
+        ctx["prev_day"] = (datetime.strptime(current, "%Y-%m-%d") - timedelta(days=1)).strftime("%Y-%m-%d")
+        ctx["next_day"] = (datetime.strptime(current, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
     return TEMPLATES.TemplateResponse("manager.html", ctx)
 
 
