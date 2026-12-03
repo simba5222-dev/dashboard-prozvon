@@ -144,12 +144,15 @@ def main() -> int:
     ap.add_argument("--manager", action="store_true", help="версия для менеджера: без денег и категорий → sheets_mgr.json")
     ap.add_argument("--redo", action="store_true")
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--top", help="другой список контактов (по умолчанию data/call_plan/top.json), например для Кудрина")
+    ap.add_argument("--out", help="куда писать шпаргалки (по умолчанию sheets.json / sheets_mgr.json)")
+    ap.add_argument("--name", default="Михаил", help="имя менеджера в текстах шпаргалки (в падеже именительном), по умолчанию Михаил")
     args = ap.parse_args()
     s = get_settings()
-    top = json.loads((DATA / "top.json").read_text(encoding="utf-8"))
+    top = json.loads((Path(args.top) if args.top else DATA / "top.json").read_text(encoding="utf-8"))
     if args.limit:
         top = top[: args.limit]
-    out_f = DATA / ("sheets_mgr.json" if args.manager else "sheets.json")
+    out_f = Path(args.out) if args.out else DATA / ("sheets_mgr.json" if args.manager else "sheets.json")
     sheets = json.loads(out_f.read_text(encoding="utf-8")) if out_f.exists() else {}
     hist = history_by_company()
 
@@ -157,7 +160,12 @@ def main() -> int:
         key = f"{row['company_id']}:{row['contact_id']}:{row['phone']}"
         if key in sheets and not args.redo:
             return key, sheets[key]
-        res = спросить_claude_с_кэшем(STATIC_MGR if args.manager else STATIC,
+        static = STATIC_MGR if args.manager else STATIC
+        if args.name != "Михаил":      # тексты написаны от лица Михаила; для другого менеджера меняем имя (с падежом)
+            stem = {"Иван": ("Ивана", "Ивану", "Иваном")}.get(args.name)
+            for old, new in (("Михаила", stem[0] if stem else args.name), ("Михаилу", stem[1] if stem else args.name), ("Михаилом", stem[2] if stem else args.name), ("Михаил", args.name)):
+                static = static.replace(old, new)
+        res = спросить_claude_с_кэшем(static,
                                       (digest_mgr if args.manager else digest)(row, hist.get(row["company_id"], [])), api_key=s.anthropic_api_key,
                                       model=s.anthropic_model, kind="план-шпаргалка", max_tokens=1500)
         return key, res

@@ -23,6 +23,12 @@ from app.config import get_settings  # noqa: E402
 
 DATA = ROOT / "data" / "call_plan"
 F_PLAN, F_SHEET = "custom-30789", "custom-30790"
+F_WHO = "custom-30812"      # «Кто звонит»: Кудрин / Ткачевин (заведено владельцем 03.12.2026, чтобы два списка не смешивались в фильтре CRM)
+
+
+def who_of(v) -> str:
+    """Поле-список Synergy читается списком ['Кудрин'], пишется строкой."""
+    return ", ".join(map(str, v)) if isinstance(v, list) else str(v or "")
 
 
 def next_workday(today: date) -> date:
@@ -61,7 +67,13 @@ def main() -> int:
     ap.add_argument("--out", help="Excel для владельца со сводкой сухого прогона")
     ap.add_argument("--apply", action="store_true", help="ЗАПИСАТЬ в карточки Synergy (без флага — сухой прогон)")
     ap.add_argument("--only", help="писать только эти номера из плана, через запятую (для пробной записи)")
+    ap.add_argument("--dir", help="подкаталог data/call_plan со своим top.json и sheets_mgr.json (например kudrin); по умолчанию список Ткачевина")
+    ap.add_argument("--who", choices=["Кудрин", "Ткачевин"], help="значение поля «Кто звонит» для записываемых контактов")
+    ap.add_argument("--who-only", action="store_true", help="писать только поле «Кто звонит» (дату и шпаргалку не трогать)")
     args = ap.parse_args()
+    global DATA
+    if args.dir:
+        DATA = DATA / args.dir
     day = date.fromisoformat(args.date) if args.date else next_workday(date.today())
     top = json.loads((DATA / "top.json").read_text(encoding="utf-8"))
     sheets = json.loads((DATA / "sheets_mgr.json").read_text(encoding="utf-8"))
@@ -71,7 +83,7 @@ def main() -> int:
     for i, r in enumerate(top, 1):
         x = sheets.get(f"{r['company_id']}:{r['contact_id']}:{r['phone']}")
         item = {"n": i, "company": r["company"], "contact": r["contact"], "phone": r["phone"], "contact_id": r["contact_id"],
-                "plan_date": day.isoformat(), "sheet": sheet_text(r, x, day) if x else "", "status": "", "current_plan": "", "current_sheet": ""}
+                "plan_date": day.isoformat(), "sheet": sheet_text(r, x, day) if x else "", "status": "", "current_plan": "", "current_sheet": "", "current_who": ""}
         if not x:
             item["status"] = "нет шпаргалки"
         elif not r["contact_id"]:
@@ -79,7 +91,7 @@ def main() -> int:
         else:
             try:
                 cu = cl.get(f"contacts/{r['contact_id']}")["data"]["attributes"].get("customs") or {}
-                item["current_plan"], item["current_sheet"] = str(cu.get(F_PLAN) or ""), str(cu.get(F_SHEET) or "")
+                item["current_plan"], item["current_sheet"], item["current_who"] = str(cu.get(F_PLAN) or ""), str(cu.get(F_SHEET) or ""), who_of(cu.get(F_WHO))
                 item["status"] = "записать" if not item["current_sheet"] and not item["current_plan"] else \
                     f"в карточке уже есть: план «{item['current_plan'][:10]}», шпаргалка {'есть' if item['current_sheet'] else 'пусто'} — будет обновлено"
             except Exception as exc:  # noqa: BLE001
@@ -97,18 +109,24 @@ def main() -> int:
         for item in plan:
             if only and item["n"] not in only:
                 continue
-            if not item["sheet"] or not item["contact_id"]:
+            if (not item["sheet"] and not args.who_only) or not item["contact_id"]:
                 skipped += 1
                 continue
-            if item["current_sheet"].strip() == item["sheet"].strip() and item["current_plan"].startswith(item["plan_date"]):
-                item["status"] = "уже записано"   # идемпотентность: тот же текст не пишем повторно
+            same_plan = item["current_sheet"].strip() == item["sheet"].strip() and item["current_plan"].startswith(item["plan_date"])
+            same_who = not args.who or item["current_who"].strip() == args.who
+            if (args.who_only and same_who) or (not args.who_only and same_plan and same_who):
+                item["status"] = "уже записано"   # идемпотентность: то же самое не пишем повторно
                 skipped += 1
                 continue
             when = f"{item['plan_date']}T00:00:00.000+03:00"
-            ok = writer.update_contact_customs(item["contact_id"], {F_PLAN: when, F_SHEET: item["sheet"]})
+            customs = {} if args.who_only else {F_PLAN: when, F_SHEET: item["sheet"]}
+            if args.who:
+                customs[F_WHO] = args.who
+            ok = writer.update_contact_customs(item["contact_id"], customs)
             # перечитываем: записалось ли то, что хотели
             back = cl.get(f"contacts/{item['contact_id']}")["data"]["attributes"].get("customs") or {}
-            good = ok and str(back.get(F_PLAN) or "").startswith(item["plan_date"]) and (back.get(F_SHEET) or "").strip() == item["sheet"].strip()
+            good = ok and (args.who_only or (str(back.get(F_PLAN) or "").startswith(item["plan_date"]) and (back.get(F_SHEET) or "").strip() == item["sheet"].strip())) \
+                and (not args.who or who_of(back.get(F_WHO)).strip() == args.who)
             item["status"] = "записано и проверено" if good else f"НЕ ПОДТВЕРЖДЕНО (ok={ok}, план={back.get(F_PLAN)!r}, шпаргалка {len(back.get(F_SHEET) or '')} зн.)"
             if good:
                 done += 1
@@ -127,7 +145,7 @@ def main() -> int:
         cleared = 0
         for cid in prev - now_ids:
             try:
-                cl.patch(f"contacts/{cid}", {"data": {"type": "contacts", "id": str(cid), "attributes": {"customs": {F_PLAN: None, F_SHEET: ""}}}})
+                cl.patch(f"contacts/{cid}", {"data": {"type": "contacts", "id": str(cid), "attributes": {"customs": ({F_PLAN: None, F_SHEET: ""} | ({F_WHO: None} if args.who else {}))}}})
                 cleared += 1
             except Exception as exc:  # noqa: BLE001
                 print(f"  не удалось очистить {cid}: {str(exc)[:60]}")
