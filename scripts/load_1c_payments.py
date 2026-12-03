@@ -19,7 +19,9 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sqlite3
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -73,6 +75,21 @@ def build(item: dict, hint: str = "") -> tuple[str, dict]:
     return token, attrs
 
 
+def remember(conn, it: dict, pid: str, tries: int = 12) -> None:
+    """Запись «документ 1С загружен» с повтором при блокировке базы. 03.12.2026 запись падала, платёж в CRM уже существовал, а у нас о нём не помнили:
+    плательщика (контрагента) ему никто не проставлял."""
+    for i in range(tries):
+        try:
+            conn.execute("INSERT OR REPLACE INTO onec_payments_loaded VALUES (?, ?, ?, ?, ?)",
+                         (it["ref"], it["number"], pid, float(it["amount"]), datetime.now().isoformat(timespec="seconds")))
+            conn.commit()
+            return
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc) or i == tries - 1:
+                raise
+            time.sleep(min(30, 2 ** (i + 1)))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--file", required=True)
@@ -124,6 +141,9 @@ def main() -> int:
             token, attrs = build(it)
         if it["ref"] in loaded or it["number"] in existing:
             print(f"  пропуск {it['number']}: уже загружен (Synergy id {existing.get(it['number'], '—')})")
+            if args.apply and it["ref"] not in loaded and it["number"] in existing:   # в CRM есть, у нас не записан — добираем, иначе плательщик не проставится
+                remember(conn, it, existing[it["number"]])
+                print(f"    добавлена потерянная запись о платеже {existing[it['number']]}")
             skipped += 1
             continue
         line = f"{it['number']} | {fdate(it['date'])} | {float(it['amount']):>12,.2f} ₽ | {KINDS.get(it['kind'], it['kind'])[:24]:24} | {it['counterparty'][:30]}"
@@ -159,9 +179,7 @@ def main() -> int:
         if dropped:
             print(f"  (Synergy не принял поля при создании, убраны: {', '.join(dropped)})")
         pid = str(resp["data"]["id"])
-        conn.execute("INSERT OR REPLACE INTO onec_payments_loaded VALUES (?, ?, ?, ?, ?)",
-                     (it["ref"], it["number"], pid, float(it["amount"]), datetime.now().isoformat(timespec="seconds")))
-        conn.commit()
+        remember(conn, it, pid)
         made += 1
         total += float(it["amount"])
         print(f"  создан платёж Synergy {pid} <- {line}")
