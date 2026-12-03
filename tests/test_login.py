@@ -145,10 +145,10 @@ def test_kudrin_logs_in_under_dashboard_prefix_and_lands_on_own_page(env):
     h = {"x-forwarded-prefix": "/dashboard"}
     page = c.get("/login", headers=h)
     assert 'action="/dashboard/login"' in page.text and "/dashboard/login/logo.png" in page.text
-    own = "/dashboard/manager/%D0%BA%D1%83%D0%B4%D1%80%D0%B8%D0%BD"
+    own = "/dashboard/kudrin"
     r = c.post("/login", data={"username": "kudrin", "password": "pw-k", "next": own}, headers=h)
     assert r.status_code == 303 and r.headers["location"] == own
     assert c.get("/_auth/kudrin").status_code == 200 and c.get("/_auth/payments").status_code == 403
     r2 = c.post("/login", data={"username": "kudrin", "password": "pw-k", "next": "/dashboard/payments"}, headers=h)
-    assert r2.headers["location"].endswith("/manager/%D0%BA%D1%83%D0%B4%D1%80%D0%B8%D0%BD")     # чужой адрес возврата не принимается
+    assert r2.headers["location"].endswith("/kudrin")     # чужой адрес возврата не принимается
     assert c.get("/logout", headers=h).headers["location"] == "/dashboard/login"

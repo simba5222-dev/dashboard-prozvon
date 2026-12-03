@@ -34,9 +34,9 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 COOKIE = "fin_session"
 REALMS = {"payments": "htpasswd-payments", "uat": "htpasswd-uat", "kudrin": "htpasswd-kudrin"}
-HOME = {"payments": "/payments", "uat": "/uat-test", "kudrin": "/manager/кудрин"}
-SAFE_PREFIXES = ("/payments", "/uat-test", "/manager/кудрин")
-PREFIX_REALM = {"/payments": "payments", "/uat-test": "uat", "/manager/кудрин": "kudrin"}      # куда какой области можно возвращать после входа
+HOME = {"payments": "/payments", "uat": "/uat-test", "kudrin": "/kudrin"}
+SAFE_PREFIXES = ("/payments", "/uat-test", "/kudrin")
+PREFIX_REALM = {"/payments": "payments", "/uat-test": "uat", "/kudrin": "kudrin"}      # куда какой области можно возвращать после входа
 FAIL_LIMIT, FAIL_WINDOW = 6, 600
 _fails: dict[str, deque] = defaultdict(deque)
 _env = Environment(loader=FileSystemLoader(str(Path(__file__).parent / "templates")), autoescape=select_autoescape(["html"]))
