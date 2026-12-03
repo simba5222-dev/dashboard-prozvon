@@ -6,7 +6,7 @@
 Берёт `data/payments/requisites2.json` (выгрузка из 1С) и таблицу `onec_payments_loaded`. Правит только связи платежа
 (receiver, receiver-bank-detail, payer, payer-bank-detail), остальное в платеже не трогает. Решение владельца 17.11.2026.
 """
-import argparse, json, os, sys
+import argparse, json, os, sqlite3, sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.collector import SynergyClient
@@ -14,6 +14,18 @@ from app.config import Settings
 from app.db import connect
 
 D = Path(__file__).resolve().parents[1] / "data" / "payments"
+
+
+def mark_linked(conn, synergy_id, tries=12):
+    """Метка «привязан» с повтором: 03.12.2026 запись падала на «database is locked» после первого же платежа, и остальные оставались без плательщика (контрагента) в CRM."""
+    for i in range(tries):
+        try:
+            conn.execute("INSERT OR REPLACE INTO onec_payments_linked VALUES (?, datetime('now'))", (synergy_id,)); conn.commit()
+            return
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc) or i == tries - 1:
+                raise
+            time.sleep(min(30, 2 ** (i + 1)))
 
 
 def main():
@@ -47,27 +59,33 @@ def main():
             bank_cache[cid] = {x["attributes"]["number"]: x["id"] for x in cl.get(f"companies/{cid}/bank-details", per_page=50)["data"]}
         return bank_cache[cid].get(number)
     done = 0
+    failed = []
     for x in d["docs"]:
         num = x["number"]
         if num not in loaded or (a.only and num != a.only): continue
-        rel = {}
-        if x["org_inn"] in orgs: rel["receiver"] = {"data": {"type": "org-details", "id": orgs[x["org_inn"]]}}
-        if x["our_acc"] and x["our_acc"]["number"] in ours: rel["receiver-bank-detail"] = {"data": {"type": "account-bank-details", "id": ours[x["our_acc"]["number"]]}}
-        cid = company(x["cp"]["inn"]) if x["cp"]["inn"] not in orgs else None
-        if cid:
-            rel["payer"] = {"data": {"type": "companies", "id": cid}}
-            bid = company_bank(cid, (x["cp_acc"] or {}).get("number"))
-            if bid: rel["payer-bank-detail"] = {"data": {"type": "company-bank-details", "id": bid}}
-        print(f"{num} (платёж {loaded[num]}): получатель {orgs.get(x['org_inn'])} счёт {ours.get(x['our_acc'].get('number'))} | плательщик {cid} счёт {rel.get('payer-bank-detail',{}).get('data',{}).get('id')} {x['cp']['name'][:22]}")
-        if a.apply:
-            cl.patch(f"invoice-payments/{loaded[num]}", {"data": {"type": "invoice-payments", "id": loaded[num], "relationships": rel}})
-            r = cl.get(f"invoice-payments/{loaded[num]}", include="payer,payer-bank-detail,receiver,receiver-bank-detail")
-            got = {k: (v or {}).get("data", {}) and v["data"]["id"] for k, v in r["data"]["relationships"].items() if k in rel}
-            print("    после записи:", got)
-            if "receiver" in rel and "payer" in rel:   # неполную привязку (например, плательщик ещё не найден) не запоминаем — повторится
-                conn.execute("INSERT OR REPLACE INTO onec_payments_linked VALUES (?, datetime('now'))", (loaded[num],)); conn.commit()
-            done += 1
-            if a.only: break
+        try:
+            rel = {}
+            if x["org_inn"] in orgs: rel["receiver"] = {"data": {"type": "org-details", "id": orgs[x["org_inn"]]}}
+            if x["our_acc"] and x["our_acc"]["number"] in ours: rel["receiver-bank-detail"] = {"data": {"type": "account-bank-details", "id": ours[x["our_acc"]["number"]]}}
+            cid = company(x["cp"]["inn"]) if x["cp"]["inn"] not in orgs else None
+            if cid:
+                rel["payer"] = {"data": {"type": "companies", "id": cid}}
+                bid = company_bank(cid, (x["cp_acc"] or {}).get("number"))
+                if bid: rel["payer-bank-detail"] = {"data": {"type": "company-bank-details", "id": bid}}
+            print(f"{num} (платёж {loaded[num]}): получатель {orgs.get(x['org_inn'])} счёт {ours.get(x['our_acc'].get('number'))} | плательщик {cid} счёт {rel.get('payer-bank-detail',{}).get('data',{}).get('id')} {x['cp']['name'][:22]}")
+            if a.apply:
+                cl.patch(f"invoice-payments/{loaded[num]}", {"data": {"type": "invoice-payments", "id": loaded[num], "relationships": rel}})
+                r = cl.get(f"invoice-payments/{loaded[num]}", include="payer,payer-bank-detail,receiver,receiver-bank-detail")
+                got = {k: (v or {}).get("data", {}) and v["data"]["id"] for k, v in r["data"]["relationships"].items() if k in rel}
+                print("    после записи:", got)
+                if "receiver" in rel and "payer" in rel:   # неполную привязку (например, плательщик ещё не найден) не запоминаем — повторится
+                    mark_linked(conn, loaded[num])
+                done += 1
+                if a.only: break
+        except Exception as exc:   # один сбойный платёж не должен останавливать остальных: следующие всё равно привязываем, о сбое скажет код выхода
+            failed.append(num); print(f"ОШИБКА {num} (платёж {loaded.get(num)}): {type(exc).__name__}: {exc}")
     print("обработано:", done)
+    if failed:
+        sys.exit(1)
 
 main()
