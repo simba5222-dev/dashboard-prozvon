@@ -70,16 +70,16 @@ input:focus { border-color: var(--focus); box-shadow: 0 0 0 4px color-mix(in srg
 <body>
 <main>
   <div class="card">
-    <img class="logo" src="/login/logo.png" alt="Техно Ресурс" width="210" height="114">
+    <img class="logo" src="{{ base|default('') }}/login/logo.png" alt="Техно Ресурс" width="210" height="114">
     <h1>Вход в рабочий кабинет</h1>
     <p class="sub">Платежи, счета и расчёт зарплаты</p>
-    {% if user %}<p class="who">Вы вошли как <b>{{ user }}</b>. <a href="/logout">Выйти</a></p>{% endif %}
+    {% if user %}<p class="who">Вы вошли как <b>{{ user }}</b>. <a href="{{ base|default('') }}/logout">Выйти</a></p>{% endif %}
     {% if disabled %}
       <div class="err" role="alert">Вход временно не настроен. Сообщите администратору.</div>
     {% elif error %}
       <div class="err" role="alert">{{ error }}</div>
     {% endif %}
-    <form method="post" action="/login" autocomplete="on">
+    <form method="post" action="{{ base|default('') }}/login" autocomplete="on">
       <input type="hidden" name="next" value="{{ next }}">
       <div class="field">
         <label for="u">Логин</label>

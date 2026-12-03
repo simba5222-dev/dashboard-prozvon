@@ -21,6 +21,7 @@ import time
 from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, unquote
 
 from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -32,13 +33,19 @@ from app.config import get_settings
 logger = logging.getLogger(__name__)
 router = APIRouter()
 COOKIE = "fin_session"
-REALMS = {"payments": "htpasswd-payments", "uat": "htpasswd-uat"}
-HOME = {"payments": "/payments", "uat": "/uat-test"}
-SAFE_PREFIXES = ("/payments", "/uat-test")
+REALMS = {"payments": "htpasswd-payments", "uat": "htpasswd-uat", "kudrin": "htpasswd-kudrin"}
+HOME = {"payments": "/payments", "uat": "/uat-test", "kudrin": "/manager/кудрин"}
+SAFE_PREFIXES = ("/payments", "/uat-test", "/manager/кудрин")
+PREFIX_REALM = {"/payments": "payments", "/uat-test": "uat", "/manager/кудрин": "kudrin"}      # куда какой области можно возвращать после входа
 FAIL_LIMIT, FAIL_WINDOW = 6, 600
 _fails: dict[str, deque] = defaultdict(deque)
 _env = Environment(loader=FileSystemLoader(str(Path(__file__).parent / "templates")), autoescape=select_autoescape(["html"]))
 LOGO = Path(__file__).parent / "login_assets" / "logo.png"
+
+
+def _prefix(request: Request) -> str:
+    """Приставка адреса за обратным прокси (в Амстердаме страницы живут под /dashboard)."""
+    return request.headers.get("x-forwarded-prefix", "").rstrip("/")
 
 
 def _cfg() -> Any:
@@ -119,24 +126,39 @@ def _blocked(keys: list[str], now: float | None = None) -> bool:
     return False
 
 
-def safe_next(nxt: str | None, realms: list[str], host: str = "") -> str:
-    if nxt and nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt and any(nxt == p or nxt.startswith(p + "/") or nxt.startswith(p + "?") for p in SAFE_PREFIXES):
+def safe_next(nxt: str | None, realms: list[str], host: str = "", prefix: str = "") -> str:
+    if prefix and nxt and nxt.startswith(prefix + "/"):
+        nxt = unquote(nxt[len(prefix):])
+        return prefix + safe_next(nxt, realms, host)
+    if nxt:
+        nxt = unquote(nxt)
+    if nxt and nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt and any((nxt == p or nxt.startswith(p + "/") or nxt.startswith(p + "?")) and PREFIX_REALM[p] in realms for p in SAFE_PREFIXES):
         return nxt
     if host.startswith("zp.") and "uat" in realms:
         return HOME["uat"]
-    return HOME["payments"] if "payments" in realms else HOME["uat"]
+    if "payments" in realms:
+        return HOME["payments"]
+    return HOME["uat"] if "uat" in realms else HOME[realms[0]]
 
 
 def _page(request: Request, status: int = 200, error: str = "", nxt: str = "", user: str = "") -> HTMLResponse:
-    html = _env.get_template("login.html").render(error=error, next=nxt, user=user, disabled=not _cfg().auth_secret)
+    html = _env.get_template("login.html").render(error=error, next=nxt, user=user, disabled=not _cfg().auth_secret, base=_prefix(request))
     return HTMLResponse(html, status_code=status, headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
+
+
+def _go(request: Request, path: str) -> RedirectResponse:
+    """Переход после входа. Приставку добавляем, если путь её ещё не содержит; кириллицу кодируем."""
+    pre = _prefix(request)
+    if pre and not path.startswith(pre + "/"):
+        path = pre + path
+    return RedirectResponse(quote(path, safe="/?=&%"), status_code=303)
 
 
 @router.get("/login")
 def login_form(request: Request, nxt: str = Query("", alias="next"), denied: str = ""):
     sess = read_cookie(request.cookies.get(COOKIE))
     if sess and not denied:
-        return RedirectResponse(safe_next(nxt, sess["r"], request.headers.get("host", "")), status_code=303)
+        return _go(request, safe_next(nxt, sess["r"], request.headers.get("host", ""), _prefix(request)))
     return _page(request, error="У этой учётной записи нет доступа к странице. Войдите под другим логином." if denied else "", nxt=nxt, user=sess["u"] if sess else "")
 
 
@@ -166,15 +188,15 @@ def login_submit(request: Request, username: str = Form(""), password: str = For
     real = next(u for u in load_users() if u.lower() == user)
     for k in keys:
         _fails.pop(k, None)
-    resp = RedirectResponse(safe_next(nxt, list(hashes), request.headers.get("host", "")), status_code=303)
+    resp = _go(request, safe_next(nxt, list(hashes), request.headers.get("host", ""), _prefix(request)))
     _set_cookie(resp, request, make_cookie(real, list(hashes), _fingerprint(hashes)))
     logger.info("вход: %s, адрес %s", real, _client_ip(request))
     return resp
 
 
 @router.api_route("/logout", methods=["GET", "POST"])
-def logout():
-    resp = RedirectResponse("/login", status_code=303)
+def logout(request: Request):
+    resp = RedirectResponse(_prefix(request) + "/login", status_code=303)
     resp.delete_cookie(COOKIE, path="/")
     return resp
 
