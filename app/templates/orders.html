@@ -22,102 +22,95 @@
   background:var(--accent);color:#fff;border-radius:2px;cursor:pointer}
 .rop{color:var(--stop);font-weight:600;margin-bottom:3px}
 .step{margin-bottom:3px}
+.kpilink{text-decoration:none;color:inherit;display:block}
+.kpilink:hover{border-color:var(--accent)}
+.kpilink.sel{box-shadow:0 0 0 2px var(--accent)}
+.ord-t td,.ord-t th{padding-right:14px}
+.ord-t td:nth-child(2){min-width:280px}.ord-t td:nth-child(3){min-width:150px}
 .done{font-size:11px;color:var(--ok);margin-left:6px}
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="top">
-  <h1>Заявки и чем они кончились</h1>
-  <span class="date">{{ since }} — {{ until }}</span>
-</div>
-<p class="crumbs">
-  <a href="{{ base }}/">← дашборд</a> ·
-  заявки, заведённые по звонкам — и прозвона, и входящим · ведёт их другой человек,
-  поэтому всё считается по его разговорам с клиентом ·
-  у проваленных — где сорвалось и почему, у живых — где они сейчас,
-  о чём договорились и надо ли вмешаться руководителю
-</p>
-
-<div class="card">
-  <div class="tiles">
-    <div class="tile"><div class="n">{{ total }}</div><div class="l">заявок за период</div></div>
-    <div class="tile {% if won %}good{% endif %}"><div class="n">{{ won }}</div><div class="l">дошло до сделки</div></div>
-    <div class="tile {% if lost %}bad{% endif %}"><div class="n">{{ lost }}</div><div class="l">провалено</div></div>
-    <div class="tile {% if rop %}bad{% endif %}">
-      <div class="n"><a href="{{ base }}/orders?since={{ since }}&until={{ until }}&kind=rop"
-        style="color:inherit">{{ rop }}</a></div>
-      <div class="l">нужна помощь руководителя</div></div>
-    <div class="tile"><div class="n">{{ analyzed }}</div><div class="l">разобрано по звонкам</div></div>
+{# Редизайн 09.12.2026: сводка-фильтры сверху, одна строка на заявку, поиск по таблице. #}
+{% set q = base ~ '/orders?since=' ~ since ~ '&until=' ~ until %}
+<div class="pagehead">
+  <div class="t">
+    <h1>Заявки</h1>
+    <p class="crumbs">Заведены по звонкам прозвона и входящим · ведёт их другой человек, поэтому всё считается по его
+      разговорам с клиентом · {{ since }} — {{ until }}</p>
   </div>
+  <form class="datebar" method="get" action="{{ base }}/orders">
+    <input type="hidden" name="kind" value="{{ kind }}">
+    <input type="date" name="since" value="{{ since }}" onchange="this.form.submit()" aria-label="С">
+    <span class="dim">—</span>
+    <input type="date" name="until" value="{{ until }}" onchange="this.form.submit()" aria-label="По">
+  </form>
 </div>
 
-<div class="card">
-  <div class="card-head">
-    <h2>Заявки</h2>
-    <span class="kinds">
-      <a class="{{ 'on' if not kind }}" href="{{ base }}/orders?since={{ since }}&until={{ until }}">все</a>
-      <a class="{{ 'on' if kind == 'lost' }}" href="{{ base }}/orders?since={{ since }}&until={{ until }}&kind=lost">провалены</a>
-      <a class="{{ 'on' if kind == 'open' }}" href="{{ base }}/orders?since={{ since }}&until={{ until }}&kind=open">в работе</a>
-      <a class="{{ 'on' if kind == 'rop' }}" href="{{ base }}/orders?since={{ since }}&until={{ until }}&kind=rop">нужна помощь</a>
-      <a class="{{ 'on' if kind == 'won' }}" href="{{ base }}/orders?since={{ since }}&until={{ until }}&kind=won">сделки</a>
+<div class="kpis">
+  <a class="kpi kpilink {{ 'sel' if not kind }}" href="{{ q }}"><div class="n">{{ total }}</div><div class="l">заявок за период</div></a>
+  <a class="kpi kpilink {{ 'sel' if kind == 'won' }} {% if won %}good{% endif %}" href="{{ q }}&kind=won"><div class="n">{{ won }}</div><div class="l">дошло до сделки</div></a>
+  <a class="kpi kpilink {{ 'sel' if kind == 'lost' }} {% if lost %}bad{% endif %}" href="{{ q }}&kind=lost"><div class="n">{{ lost }}</div><div class="l">провалено</div></a>
+  <a class="kpi kpilink {{ 'sel' if kind == 'rop' }} {% if rop %}bad{% endif %}" href="{{ q }}&kind=rop"><div class="n">{{ rop }}</div><div class="l">нужна помощь руководителя</div></a>
+  <div class="kpi"><div class="n">{{ analyzed }}</div><div class="l">разобрано по звонкам</div></div>
+</div>
+
+<div class="panel">
+  <div class="panel-head">
+    <h2>{% if kind == 'lost' %}Проваленные{% elif kind == 'won' %}Сделки{% elif kind == 'rop' %}Нужна помощь руководителя{% elif kind == 'open' %}В работе{% else %}Все заявки{% endif %}
+      <span class="sub">· {{ orders|length }}</span></h2>
+    <span class="seg">
+      <a class="{{ 'on' if not kind }}" href="{{ q }}">все</a>
+      <a class="{{ 'on' if kind == 'open' }}" href="{{ q }}&kind=open">в работе</a>
+      <a class="{{ 'on' if kind == 'lost' }}" href="{{ q }}&kind=lost">провалены</a>
+      <a class="{{ 'on' if kind == 'rop' }}" href="{{ q }}&kind=rop">нужна помощь</a>
+      <a class="{{ 'on' if kind == 'won' }}" href="{{ q }}&kind=won">сделки</a>
     </span>
+    <input id="ord-find" type="search" placeholder="Поиск: клиент, менеджер, заявка…"
+           style="border:1px solid var(--line);border-radius:8px;padding:7px 12px;font:inherit;font-size:13.5px;
+                  background:var(--surface);color:var(--ink);min-width:240px">
   </div>
-  <div class="card-body scroll">
-    <form class="filt-line" method="get" action="{{ base }}/orders" style="margin-bottom:12px">
-      <input type="hidden" name="kind" value="{{ kind }}">
-      с <input type="date" name="since" value="{{ since }}">
-      по <input type="date" name="until" value="{{ until }}">
-      <button type="submit">Показать</button>
-    </form>
+  <div class="panel-body scroll">
     {% if not orders %}
-    <p class="dim" style="margin:0">За этот период заявок нет.</p>
+    <div class="empty"><b>За этот период заявок нет</b>
+      {% if kind %}Попробуйте вкладку «все» или другой период.{% else %}Измените даты наверху.{% endif %}</div>
     {% else %}
-    <table class="ord-t">
+    <table class="cmp ord-t" id="ord-table">
       <tr>
-        <th>Заведена</th>
-        <th>Откуда</th>
-        <th>Заявка</th>
-        <th>Клиент</th>
-        <th>Ответственный</th>
-        <th>Стадия</th>
-        <th>Этап по звонкам</th>
+        <th>Заведена</th><th>Заявка и клиент</th><th>Ответственный</th><th>Стадия</th>
         <th class="why">Что происходит</th>
       </tr>
       {% for o in orders %}
-      <tr>
-        <td class="mono" style="white-space:nowrap">{{ (o.created_at or "")[:10] }}</td>
-        <td class="dim" style="white-space:nowrap">{% if o.in_group %}прозвон
-          {% elif o.direction == "in" %}входящий{% else %}исходящий{% endif %}</td>
-        <td><a href="{{ base }}/order/{{ o.order_id }}">{{ o.name or "без названия" }}</a></td>
-        <td>{{ o.contact_name or "—" }}{% if o.company_name %}<br><span class="dim">{{ o.company_name }}</span>{% endif %}</td>
+      <tr class="rowlink" onclick="if(!event.target.closest('a'))location.href='{{ base }}/order/{{ o.order_id }}'">
+        <td style="white-space:nowrap"><span class="mono">{{ (o.created_at or "")[:10] }}</span>
+          <div class="dim" style="font-size:12px">{% if o.in_group %}прозвон{% elif o.direction == "in" %}входящий{% else %}исходящий{% endif %}</div></td>
+        <td><a href="{{ base }}/order/{{ o.order_id }}"><b>{{ o.name or "без названия" }}</b></a>
+          <div>{{ o.contact_name or "—" }}{% if o.company_name %} <span class="dim">· {{ o.company_name }}</span>{% endif %}</div></td>
         <td>{{ o.responsible or "не назначен" }}</td>
-        <td><span class="st {{ o.stage_kind }}">{{ o.stage_name or "без стадии" }}</span></td>
-        <td class="dim" style="white-space:nowrap">{{ o.stage_now or "—" }}</td>
+        <td style="white-space:nowrap"><span class="st {{ o.stage_kind }}">{{ o.stage_name or "без стадии" }}</span>
+          {% if o.stage_now %}<div class="dim" style="font-size:12px;margin-top:3px">по звонкам: {{ o.stage_now }}</div>{% endif %}</td>
         <td class="why">
-          {% if o.needs_rop %}
-            <div class="rop">РОП: {{ o.rop_reason }}</div>
-          {% endif %}
+          {% if o.needs_rop %}<div class="rop">РОП: {{ o.rop_reason }}</div>{% endif %}
           {% if o.report_kind == "live" %}
             {% if o.next_step %}
               <div class="step">Договорились: {{ o.next_step }}{% if o.next_step_due %}
                 <span class="dim">({{ o.next_step_due }})</span>{% endif %}
                 {% if o.task_id %}<span class="done">задача стоит</span>{% endif %}</div>
-            {% elif not o.needs_rop %}
-              <span class="dim">договорённости нет</span>
-            {% endif %}
-            {% if o.verdict and o.verdict.client_position %}
-              <div class="dim">{{ o.verdict.client_position }}</div>
-            {% endif %}
-            <a href="{{ base }}/order/{{ o.order_id }}" class="dim">разбор →</a>
+            {% elif not o.needs_rop %}<span class="dim">договорённости нет</span>{% endif %}
+            {% if o.verdict and o.verdict.client_position %}<div class="dim">{{ o.verdict.client_position }}</div>{% endif %}
           {% elif o.verdict and o.verdict.outcome %}{{ o.verdict.outcome }}
-            <a href="{{ base }}/order/{{ o.order_id }}" class="dim">разбор →</a>
           {% elif o.stage_kind == "won" %}<span class="dim">дошла</span>
           {% else %}<span class="dim">не разобрана</span>{% endif %}
         </td>
       </tr>
       {% endfor %}
     </table>
+    <script>
+    (function(){var f=document.getElementById("ord-find"),rows=document.querySelectorAll("#ord-table tr.rowlink");
+      f.addEventListener("input",function(){var v=f.value.trim().toLowerCase();
+        rows.forEach(function(r){r.style.display=(!v||r.textContent.toLowerCase().indexOf(v)>=0)?"":"none"})})})();
+    </script>
     {% endif %}
   </div>
 </div>
