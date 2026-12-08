@@ -103,52 +103,110 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;padding-right:0
 .foot{margin-top:34px;font-size:12.5px;color:var(--ink-3);border-top:1px solid var(--line);
   padding-top:14px}
 
-.topnav{display:flex;flex-wrap:wrap;gap:8px 26px;margin-bottom:22px;padding-bottom:15px;
-  border-bottom:1px solid var(--line)}
-.topnav-group{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 11px}
-.topnav-group b{color:var(--ink-3);font-weight:600;font-size:10.5px;letter-spacing:.07em;
-  text-transform:uppercase;margin-right:1px}
-.topnav-group a{text-decoration:none;color:var(--ink-2);font-size:13.5px;
-  padding-bottom:2px;border-bottom:2px solid transparent}
-.topnav-group a:hover{color:var(--accent)}
-.topnav-group a.now{color:var(--accent);font-weight:700;border-bottom-color:var(--accent)}
+/* Боковое меню — ТЗ владельца 09.12.2026 (редизайн). Тёмное в обеих темах:
+   так же, как на макете «Тёплый прозвон». На узких экранах уходит под кнопку. */
+.layout{display:grid;grid-template-columns:var(--side,248px) 1fr;min-height:100vh}
+.side{background:#10222c;color:#c7d6dd;position:sticky;top:0;height:100vh;overflow-y:auto;
+  padding:18px 12px 24px;font-size:14px}
+.side .brand{display:flex;align-items:center;gap:8px;padding:2px 8px 16px;color:#fff;
+  font-weight:800;letter-spacing:.02em;font-size:16px;text-decoration:none}
+.side .brand i{display:inline-block;width:22px;height:22px;border-radius:5px;background:#2a9db1}
+.side .grp{margin:14px 0 0;padding-top:12px;border-top:1px solid #1d3441}
+.side .grp:first-of-type{border-top:0;margin-top:2px}
+.side .grp>b{display:block;padding:0 10px 6px;font-size:11.5px;font-weight:600;color:#7d95a1;
+  letter-spacing:.04em}
+.side a.item{display:block;padding:8px 10px;border-radius:8px;color:#c7d6dd;text-decoration:none;
+  line-height:1.25;margin-bottom:2px}
+.side a.item:hover{background:#17303c;color:#fff}
+.side a.item.now{background:#1f7f8f;color:#fff;font-weight:600}
+.side-toggle{display:none}
+.mainbar{display:none}
+.main{min-width:0}
+body.collapsed{--side:0px}
+body.collapsed .side{display:none}
+.menu-btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);
+  background:var(--surface);color:var(--ink-2);border-radius:8px;padding:6px 11px;
+  font-size:13px;cursor:pointer;margin:0 0 14px}
+@media (max-width:900px){
+  .layout{grid-template-columns:1fr}
+  .side{position:fixed;z-index:20;left:0;top:0;width:260px;transform:translateX(-100%);transition:transform .2s}
+  body.menu-open .side{transform:none;box-shadow:0 0 0 100vmax rgba(0,0,0,.35)}
+  body.collapsed .side{display:block}
+}
+/* Общие компоненты редизайна */
+.pagehead{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px 18px;margin-bottom:18px}
+.pagehead .t{flex:1 1 320px}
+.pagehead h1{margin:0}
+.pagehead .crumbs{margin:6px 0 0}
+.datebar{display:flex;gap:8px;align-items:center}
+.datebar a,.datebar input{border:1px solid var(--line);background:var(--surface);color:var(--ink);
+  border-radius:8px;padding:8px 12px;font:inherit;font-size:14px;text-decoration:none}
+.datebar a:hover{border-color:var(--accent);color:var(--accent)}
+.notice{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;border:1px solid var(--warn);
+  background:var(--warn-soft);color:var(--warn);border-radius:10px;padding:12px 16px;
+  font-size:14px;margin-bottom:18px}
+.notice b{display:block;color:var(--ink)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:18px}
+.kpi{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.kpi .n{font-size:28px;line-height:1.1;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.kpi .l{font-size:12.5px;color:var(--ink-3);margin-top:4px}
+.kpi.good .n{color:var(--ok)} .kpi.mid .n{color:var(--warn)} .kpi.bad .n{color:var(--stop)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:12px;margin-bottom:18px;overflow:hidden}
+.panel-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:14px 18px}
+.panel-head h2{margin:0;font-size:19px;flex:1 1 200px}
+.panel-head .sub{font-size:12.5px;color:var(--ink-3)}
+.panel-body{padding:0 18px 16px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg a{padding:6px 12px;font-size:13px;text-decoration:none;color:var(--ink-2);background:var(--surface)}
+.seg a.on{background:var(--accent);color:#fff}
+table.cmp th{background:var(--surface-2);padding:9px 10px;border-bottom:1px solid var(--line)}
+table.cmp td{padding:12px 10px;vertical-align:middle}
+table.cmp tr.rowlink{cursor:pointer}
+table.cmp tr.rowlink:hover td{background:var(--surface-2)}
+.empty{text-align:center;color:var(--ink-3);padding:26px 10px}
+.empty b{display:block;color:var(--ink);font-size:15px;margin-bottom:3px}
 </style>
 {% block extra_style %}{% endblock %}
 </head>
 <body>
-<div class="wrap">
-
 {% if not manager_view %}
-{# Навигация наверху, по разделам — решение владельца 05.10.2026: ссылки
-   внизу страницы было неудобно искать, особенно на длинных экранах. #}
-<nav class="topnav">
-  <div class="topnav-group">
-    <b>Тёплый прозвон</b>
-    <a href="{{ base }}/"{% if request.url.path == '/' %} class="now"{% endif %}>сегодня</a>
-    <a href="{{ base }}/report"{% if request.url.path == '/report' %} class="now"{% endif %}>развёрнутый отчёт</a>
-    <a href="{{ base }}/orders"{% if request.url.path == '/orders' %} class="now"{% endif %}>заявки</a>
-    <a href="{{ base }}/motivation"{% if request.url.path == '/motivation' %} class="now"{% endif %}>мотивация</a>
-    <a href="{{ base }}/digest"{% if request.url.path == '/digest' %} class="now"{% endif %}>выжимка для планёрки</a>
-    <a href="{{ base }}/messenger-sends"{% if request.url.path == '/messenger-sends' %} class="now"{% endif %}>рассылка в мессенджерах</a>
+{% macro item(href, label) -%}
+<a class="item{% if request.url.path == href %} now{% endif %}" href="{{ base }}{{ href }}">{{ label }}</a>
+{%- endmacro %}
+<div class="layout">
+<aside class="side" id="side">
+  <a class="brand" href="{{ base }}/"><i></i>ТЕХНОРЕСУРС</a>
+  <div class="grp"><b>Работа с клиентами</b>
+    {{ item('/', 'Сегодня · тёплый прозвон') }}
+    {{ item('/report', 'Развёрнутый отчёт') }}
+    {{ item('/orders', 'Заявки') }}
+    {{ item('/motivation', 'Мотивация') }}
+    {{ item('/digest', 'Выжимка для планёрки') }}
   </div>
-  <div class="topnav-group">
-    <b>Работа с исполнителями</b>
-    <a href="{{ base }}/search"{% if request.url.path == '/search' %} class="now"{% endif %}>поиск техники</a>
-    <a href="{{ base }}/search/sales"{% if request.url.path == '/search/sales' %} class="now"{% endif %}>поиск по заявкам</a>
-    <a href="{{ base }}/payments">платежи</a>
-    <a href="{{ base }}/payments/invoices">счета</a>
-    <a href="{{ base }}/uat-test"{% if request.url.path == '/uat-test' %} class="now"{% endif %}>УАТ-Тест</a>
-    <a href="{{ base }}/search/plan"{% if request.url.path == '/search/plan' %} class="now"{% endif %}>план обзвона</a>
+  <div class="grp"><b>Поиск и привлечение</b>
+    {{ item('/search', 'Поиск техники') }}
+    {{ item('/search/sales', 'Поиск по заявкам') }}
+    {{ item('/caught', 'Пойманные') }}
+    {{ item('/leads', 'Возможные заявки') }}
+    {{ item('/quality', 'Качество просева') }}
+    {{ item('/trial', 'Пробный просев') }}
   </div>
-  <div class="topnav-group">
-    <b>Звонки</b>
-    <a href="{{ base }}/ads"{% if request.url.path == '/ads' %} class="now"{% endif %}>с рекламы</a>
-    <a href="{{ base }}/leads"{% if request.url.path == '/leads' %} class="now"{% endif %}>возможные заявки</a>
-    <a href="{{ base }}/quality"{% if request.url.path == '/quality' %} class="now"{% endif %}>качество просева</a>
-    <a href="{{ base }}/caught"{% if request.url.path == '/caught' %} class="now"{% endif %}>пойманные</a>
-    <a href="{{ base }}/trial"{% if request.url.path == '/trial' %} class="now"{% endif %}>пробный просев</a>
+  <div class="grp"><b>Планирование и деньги</b>
+    {{ item('/search/plan', 'План обзвона') }}
+    {{ item('/payments', 'Платежи') }}
+    {{ item('/payments/invoices', 'Счета') }}
+    {{ item('/uat-test', 'УАТ-Тест') }}
   </div>
-</nav>
+  <div class="grp"><b>Коммуникации</b>
+    {{ item('/ads', 'Звонки с рекламы') }}
+    {{ item('/messenger-sends', 'Рассылка в мессенджерах') }}
+  </div>
+</aside>
+<div class="main">
+{% endif %}
+<div class="wrap">
+{% if not manager_view %}
+<button class="menu-btn" type="button" id="menu-btn" aria-label="Меню">☰ Меню</button>
 {% endif %}
 
 {% if demo %}
@@ -174,8 +232,18 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;padding-right:0
 {% endif %}
 
 </div>
+{% if not manager_view %}</div></div>{% endif %}
 
 <script>
+// Меню: на узком экране выезжает, на широком сворачивается; состояние помним.
+(function(){var b=document.getElementById("menu-btn");if(!b)return;
+  try{if(localStorage.getItem("side")==="0")document.body.classList.add("collapsed")}catch(e){}
+  b.addEventListener("click",function(){
+    if(window.innerWidth<=900){document.body.classList.toggle("menu-open")}
+    else{var c=document.body.classList.toggle("collapsed");try{localStorage.setItem("side",c?"0":"1")}catch(e){}}});
+  document.addEventListener("click",function(e){if(document.body.classList.contains("menu-open")&&!e.target.closest("#side,#menu-btn"))document.body.classList.remove("menu-open")});
+})();
+
 // Сворачивание разделов — решение владельца 05.10.2026: страницы с большими
 // таблицами читались сплошной простынёй. Работает на всех экранах сразу,
 // потому что трогает только общую разметку .card/.card-head/.card-body —

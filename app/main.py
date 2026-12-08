@@ -459,6 +459,8 @@ async def today(request: Request, day: str | None = None) -> Any:
     ctx = _base_context(request)
     ctx.update({
         "day": current,
+        "prev_day": (datetime.strptime(current, "%Y-%m-%d") - timedelta(days=1)).strftime("%Y-%m-%d"),
+        "next_day": (datetime.strptime(current, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d"),
         "rows": rows,
         "card_fields": CARD_FIELDS,
         "hours": range(settings.workday_start_hour, settings.workday_end_hour + 1),

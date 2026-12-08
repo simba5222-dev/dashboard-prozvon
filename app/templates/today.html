@@ -1,76 +1,126 @@
 {% extends "base.html" %}
-{% block title %}Сегодня — дашборд прозвона{% endblock %}
+{% block title %}Тёплый прозвон — дашборд{% endblock %}
 
 {% block content %}
-<div class="top">
-  <h1>Тёплый прозвон</h1>
-  <span class="date">{{ day }}</span>
-</div>
-<p class="crumbs">План {{ settings.plan_calls_per_day }} исходящих в день ·
-  дозвоном считается разговор дольше {{ settings.talk_threshold_sec }} секунд</p>
+{# Редизайн 09.12.2026 по ТЗ владельца: сводка сверху, менеджеры — одной таблицей,
+   график по часам отдельно, неделя отдельно. Данные те же, что были. #}
+{% set plan_total = rows|sum(attribute='plan') %}
+{% set made_total = rows|sum(attribute='total') %}
+{% set talked_total = rows|sum(attribute='talked') %}
+{% set short_total = rows|sum(attribute='short') %}
+{% set minutes_total = rows|sum(attribute='talk_minutes') %}
+{% set pct_total = ((made_total / plan_total * 100)|round|int) if plan_total else 0 %}
+{% set checked_total = rows|sum(attribute='checked') %}
 
-{% if not rows %}
-<div class="card"><div class="card-body dim">
-  Менеджеров пока нет. Они появятся, когда будет задан токен Synergy —
-  список берётся из группы «{{ settings.synergy_group }}».
-</div></div>
+<div class="pagehead">
+  <div class="t">
+    <h1>Тёплый прозвон</h1>
+    <p class="crumbs">План {{ settings.plan_calls_per_day }} исходящих в день на менеджера ·
+      дозвоном считается разговор дольше {{ settings.talk_threshold_sec }} секунд</p>
+  </div>
+  <form class="datebar" method="get">
+    <a href="?day={{ prev_day }}" title="Предыдущий день">←</a>
+    <input type="date" name="day" value="{{ day }}" onchange="this.form.submit()">
+    <a href="?day={{ next_day }}" title="Следующий день">→</a>
+  </form>
+</div>
+
+{% if not settings.synergy_configured %}
+<div class="notice">
+  <div><b>SynergyCRM не подключена</b>
+    Проверять карточки нечем: показатели по заполнению карточек не считаются.</div>
+</div>
 {% endif %}
 
-{% for r in rows %}
-<div class="card">
-  <div class="card-head">
-    <h2><a href="{{ base }}/manager/{{ r.vats_login }}?day={{ day }}">{{ r.display_name }}</a></h2>
-    {% if r.is_demo %}<span class="pill demo">демо</span>{% endif %}
-    {% if r.plan_percent >= 100 %}<span class="pill ok">план выполнен</span>
-    {% elif r.plan_percent >= 80 %}<span class="pill warn">близко к плану</span>
-    {% else %}<span class="pill stop">план не выполнен</span>{% endif %}
-  </div>
+{% if not rows %}
+<div class="panel"><div class="empty"><b>Менеджеров пока нет</b>
+  Список берётся из группы «{{ settings.synergy_group }}» в Synergy.</div></div>
+{% else %}
 
-  <div class="tiles">
-    <div class="tile {% if r.plan_percent >= 100 %}good{% elif r.plan_percent >= 80 %}mid{% else %}bad{% endif %}">
-      <div class="n">{{ r.total }}<span class="dim" style="font-size:15px"> / {{ r.plan }}</span></div>
-      <div class="l">звонков, {{ r.plan_percent }}% плана</div>
-      <div class="bar"><i class="{% if r.plan_percent >= 100 %}over{% else %}under{% endif %}"
-           style="width:{{ [r.plan_percent, 100]|min }}%"></i></div>
-    </div>
-    <div class="tile">
-      <div class="n">{{ r.talked }}</div>
-      <div class="l">дозвонов дольше {{ settings.talk_threshold_sec }} с</div>
-    </div>
-    <div class="tile">
-      <div class="n dim">{{ r.short }}</div>
-      <div class="l">коротких: гудки и сбросы</div>
-    </div>
-    <div class="tile">
-      <div class="n">{{ r.talk_minutes }}</div>
-      <div class="l">минут разговора, в среднем {{ r.avg_talk_sec }} с</div>
-    </div>
-    <div class="tile {% if r.discipline_percent >= 80 %}good{% elif r.discipline_percent >= 50 %}mid{% else %}bad{% endif %}">
-      <div class="n">{{ r.discipline_percent }}%</div>
-      <div class="l">карточек заполнено полностью</div>
-    </div>
+<div class="kpis">
+  <div class="kpi {% if pct_total >= 100 %}good{% elif pct_total >= 80 %}mid{% else %}bad{% endif %}">
+    <div class="n">{{ made_total }}<span class="dim" style="font-size:16px"> / {{ plan_total }}</span></div>
+    <div class="l">звонков, {{ pct_total }}% плана</div>
+    <div class="bar"><i class="{% if pct_total >= 100 %}over{% else %}under{% endif %}"
+         style="width:{{ [pct_total, 100]|min }}%"></i></div>
   </div>
+  <div class="kpi"><div class="n">{{ talked_total }}</div>
+    <div class="l">дозвонов дольше {{ settings.talk_threshold_sec }} с</div></div>
+  <div class="kpi"><div class="n dim">{{ short_total }}</div>
+    <div class="l">коротких: гудки и сбросы</div></div>
+  <div class="kpi"><div class="n">{{ minutes_total|round|int }} <span style="font-size:16px">мин</span></div>
+    <div class="l">разговоров{% if talked_total %}, в среднем {{ (minutes_total * 60 / talked_total)|round|int }} с{% endif %}</div></div>
+  {% if checked_total %}
+  {% set filled_pct = ((rows|sum(attribute='discipline_percent') / rows|length)|round|int) %}
+  <div class="kpi {% if filled_pct >= 80 %}good{% elif filled_pct >= 50 %}mid{% else %}bad{% endif %}">
+    <div class="n">{{ filled_pct }}%</div><div class="l">карточек заполнено полностью</div></div>
+  {% else %}
+  <div class="kpi"><div class="n dim">—</div>
+    <div class="l">карточки: {% if settings.synergy_configured %}нет разговоров для проверки{% else %}Synergy не подключена{% endif %}</div></div>
+  {% endif %}
+</div>
 
-  <div class="card-body">
-    <div style="font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--ink-3);margin-bottom:4px">
-      Звонки по часам
-    </div>
-    {% set peak = r.by_hour.values()|max if r.by_hour else 1 %}
-    <div class="hours">
+<div class="panel">
+  <div class="panel-head"><h2>Менеджеры</h2>
+    <span class="sub">нажмите на строку — подробный отчёт за {{ day }}</span></div>
+  <div class="panel-body scroll">
+    <table class="cmp">
+      <tr><th>Менеджер</th><th>Звонки (план)</th><th class="num">Дозвонов &gt; {{ settings.talk_threshold_sec }} с</th>
+          <th class="num">Короткие</th><th class="num">Минут разговора</th>
+          <th class="num">Карточек полностью</th><th>Статус</th></tr>
+      {% for r in rows %}
+      <tr class="rowlink" onclick="location.href='{{ base }}/manager/{{ r.vats_login }}?day={{ day }}'">
+        <td><a href="{{ base }}/manager/{{ r.vats_login }}?day={{ day }}"><b>{{ r.display_name }}</b></a>
+          {% if r.is_demo %}<span class="pill demo">демо</span>{% endif %}</td>
+        <td style="min-width:170px"><b>{{ r.total }}</b><span class="dim"> / {{ r.plan }} · {{ r.plan_percent }}%</span>
+          <div class="bar"><i class="{% if r.plan_percent >= 100 %}over{% else %}under{% endif %}"
+               style="width:{{ [r.plan_percent, 100]|min }}%"></i></div></td>
+        <td class="num">{{ r.talked }}</td>
+        <td class="num dim">{{ r.short }}</td>
+        <td class="num">{{ r.talk_minutes }}<div class="dim" style="font-size:12px">в среднем {{ r.avg_talk_sec }} с</div></td>
+        <td class="num {% if not r.checked %}dim{% elif r.discipline_percent < 50 %}no{% elif r.discipline_percent >= 80 %}yes{% endif %}">
+          {% if r.checked %}{{ r.discipline_percent }}%{% else %}—{% endif %}</td>
+        <td>{% if r.plan_percent >= 100 %}<span class="pill ok">план выполнен</span>
+          {% elif r.plan_percent >= 80 %}<span class="pill warn">близко к плану</span>
+          {% else %}<span class="pill stop">план не выполнен</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+</div>
+
+{# Звонки по часам — всей командой #}
+{% set by_hour = {} %}
+{% for r in rows %}{% for h, n in r.by_hour.items() %}{% if by_hour.update({h: by_hour.get(h, 0) + n}) %}{% endif %}{% endfor %}{% endfor %}
+{% set peak = (by_hour.values()|max) if by_hour else 0 %}
+<div class="panel">
+  <div class="panel-head"><h2>Звонки по часам</h2>
+    <span class="sub">всего за день: <b>{{ made_total }}</b></span></div>
+  <div class="panel-body">
+    {% if peak %}
+    <div class="hours" style="height:110px">
       {% for h in hours %}
-      {% set n = r.by_hour.get(h, 0) %}
+      {% set n = by_hour.get(h, 0) %}
       <div class="h" title="{{ h }}:00 — {{ n }} звонков">
-        <i style="height:{{ (n / peak * 100) if peak else 0 }}%"></i>
+        <i style="height:{{ (n / peak * 100) }}%"></i>
         <span>{{ h }}</span>
       </div>
       {% endfor %}
     </div>
+    {% else %}
+    <div class="empty"><b>Нет данных за {{ day }}</b>
+      Звонков не зафиксировано{% if not settings.vats_configured %} — ВАТС не подключена{% endif %}.</div>
+    {% endif %}
+  </div>
+</div>
 
-    <div style="font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--ink-3);margin:18px 0 8px">
-      Что внесено в карточку после разговора
-    </div>
-    {% if r.checked %}
-    <div class="scroll"><table>
+{# Что внесено в карточки — по менеджерам, как раньше, но свёрнуто #}
+{% for r in rows if r.checked %}
+<div class="card" data-collapsed="1">
+  <div class="card-head"><h2>Что внесено в карточку после разговора — {{ r.display_name }}</h2>
+    <span class="sub">проверено {{ r.checked }}</span></div>
+  <div class="card-body scroll">
+    <table>
       <tr><th>Пункт</th><th class="num">Заполнено</th><th class="num">Доля</th></tr>
       {% for column, label in card_fields %}
       {% set n = r.filled.get(column, 0) %}
@@ -82,25 +132,22 @@
         </td>
       </tr>
       {% endfor %}
-    </table></div>
-    {% else %}
-    <p class="dim" style="margin:0">Проверять нечего: состоявшихся звонков за день нет
-      либо Synergy ещё не подключена.</p>
-    {% endif %}
+    </table>
   </div>
 </div>
 {% endfor %}
+{% endif %}
 
-<div class="card">
-  <div class="card-head"><h2>Последние семь дней</h2>
+<div class="panel">
+  <div class="panel-head"><h2>Последние семь дней</h2>
     <span class="sub">только прозвон, все его менеджеры вместе</span></div>
-  <div class="card-body scroll">
-    <table>
+  <div class="panel-body scroll">
+    <table class="cmp">
       <tr><th>День</th><th class="num">Звонков</th><th class="num">План</th>
           <th class="num">Дозвонов</th><th class="num">Выполнение</th></tr>
       {% for d in period %}
       <tr>
-        <td class="mono">{{ d.day }}</td>
+        <td class="mono"><a href="?day={{ d.day }}">{{ d.day }}</a></td>
         <td class="num">{{ d.total }}</td>
         <td class="num dim">{{ d.plan }}</td>
         <td class="num">{{ d.talked }}</td>
