@@ -75,8 +75,7 @@ def sales_number(conn: sqlite3.Connection, number: str) -> bool:
     if not digits_only:
         return False
     row = conn.execute(
-        "SELECT 1 FROM managers WHERE dept IN ('продажи', 'ключевые_клиенты') "
-        "AND phone = ? LIMIT 1", (digits_only,)
+        "SELECT 1 FROM managers WHERE dept = 'продажи' AND phone = ? LIMIT 1", (digits_only,)
     ).fetchone()
     return row is not None
 
@@ -113,8 +112,7 @@ def answered_by(conn: sqlite3.Connection, call: dict[str, Any]) -> sqlite3.Row |
     """
     number = digits(call.get("diversion")) or digits(call.get("telnum"))
     owners = conn.execute(
-        "SELECT * FROM managers WHERE dept IN ('продажи', 'ключевые_клиенты') "
-        "AND phone = ?", (number,)
+        "SELECT * FROM managers WHERE dept = 'продажи' AND phone = ?", (number,)
     ).fetchall()
     if len(owners) == 1:
         return owners[0]
