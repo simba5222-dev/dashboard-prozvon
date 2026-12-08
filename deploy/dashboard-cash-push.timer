@@ -1,0 +1,9 @@
+[Unit]
+Description=Дашборд: передача наличных на офис (раз в 10 минут, через 3 минуты после загрузки из группы)
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target

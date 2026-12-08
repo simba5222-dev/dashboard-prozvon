@@ -116,7 +116,7 @@ function row(o) {
   const deal = (o.status === "bound" || o.status === "partial") && o.deal_id ? `<div class="mini">→ сделка №${esc(o.deal_number)} «${esc(o.deal_name)}»<br>${esc(o.deal_client)} ${o.bound_by ? "· " + esc(o.bound_by) : ""}</div>` : "";
   const dt = (o.received_at || "").slice(0, 16); const when = dt ? dt.slice(8, 10) + "." + dt.slice(5, 7) + "." + dt.slice(2, 4) + " " + dt.slice(11) : "";
   return `<tr><td style="white-space:nowrap">${esc(when)}</td><td class="amt">${rub(o.amount)}</td>
-    <td><span class="tag ${kcls(o.op_type)}">${esc(o.op_type)}</span></td><td>${o.manager ? esc(o.manager) : '<span class="mini">не пояснил</span>'}</td><td>${esc(o.purpose)}</td><td>${esc(o.customer)}<div class="mini">${esc(o.executor)}</div></td>
+    <td><span class="tag ${kcls(o.op_type)}">${esc(o.op_type)}</span></td><td>${o.manager ? `<span title="${esc(o.manager_tg || '')}">${esc(o.manager)}</span>` : '<span class="mini">не пояснил</span>'}</td><td>${esc(o.purpose)}</td><td>${esc(o.customer)}<div class="mini">${esc(o.executor)}</div></td>
     <td><span class="tag st-${o.status}">${STN[o.status] || o.status}</span>${deal}${o.note ? `<div class="mini">${esc(o.note)}</div>` : ""}</td><td><div class="acts">${b}</div></td></tr>`;
 }
 async function act(a, id, arg) {

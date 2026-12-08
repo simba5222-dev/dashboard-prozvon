@@ -1,0 +1,11 @@
+[Unit]
+Description=Дашборд: передать приходы наличных и имена отправителей из Амстердама на офис (страница «Наличные»)
+After=network-online.target
+OnFailure=dashboard-zalogi-cash-alert.service
+
+[Service]
+Type=oneshot
+User=agent
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/.venv/bin/python /home/claude/dashboard/scripts/push_cash_to_office.py
+TimeoutStartSec=3min

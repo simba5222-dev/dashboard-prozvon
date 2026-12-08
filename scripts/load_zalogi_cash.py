@@ -57,7 +57,7 @@ def parse_purpose(text: str) -> dict:
     return {"op": op, "customer": (cust.group(1).strip(" |") if cust else ""), "executor": (exe.group(1).strip(" |") if exe else ""), "pay_way": way}
 
 
-async def fetch(since: datetime) -> list[dict]:
+async def fetch(since: datetime) -> tuple[list[dict], dict]:
     from telethon import TelegramClient
     st = json.loads((TOOLS / "state.json").read_text(encoding="utf-8"))
     client = TelegramClient(str(TOOLS / "session"), st["api_id"], st["api_hash"])
@@ -66,16 +66,33 @@ async def fetch(since: datetime) -> list[dict]:
         raise SystemExit("сессия Telegram не авторизована — нужен вход (adminlog.py вход/код)")
     ent = await client.get_entity(GROUP)
     out = []
+    senders: dict[str, dict] = {}                                   # имя из телефонной книги → id и телефон (для имени менеджера как в CRM)
     async for m in client.iter_messages(ent, limit=5000):          # только чтение истории
         if m.date < since.astimezone(timezone.utc):
             break
         s = await m.get_sender() if m.sender_id else None
         name = " ".join(x for x in (getattr(s, "first_name", None), getattr(s, "last_name", None)) if x) or getattr(s, "title", "") or ""
+        if name and name not in senders:
+            senders[name] = {"user_id": m.sender_id, "phone": getattr(s, "phone", None) or ""}
         out.append({"id": m.id, "date": m.date.astimezone(MSK).isoformat(), "from": name, "reply_to": m.reply_to.reply_to_msg_id if m.reply_to else None,
                     "text": m.message or ""})
     await client.disconnect()
     out.reverse()
-    return out
+    return out, senders
+
+
+def save_senders(conn: sqlite3.Connection, senders: dict) -> None:
+    """Имя в телефонной книге → телефон → имя менеджера в CRM (`app.cash_names`); страница «Наличные» показывает имя из CRM."""
+    sys.path.insert(0, str(ROOT))
+    from app.cash_names import resolve
+    conn.execute("CREATE TABLE IF NOT EXISTS tg_senders (name TEXT PRIMARY KEY, user_id INTEGER, phone TEXT, crm_name TEXT, seen_at TEXT)")
+    managers = [dict(zip(("display_name", "phone", "active", "dept"), r))
+                for r in conn.execute("SELECT display_name, phone, active, dept FROM managers")]
+    now = datetime.now(MSK).isoformat(timespec="seconds")
+    for name, v in senders.items():
+        conn.execute("INSERT INTO tg_senders (name, user_id, phone, crm_name, seen_at) VALUES (?,?,?,?,?) "
+                     "ON CONFLICT(name) DO UPDATE SET user_id=excluded.user_id, phone=excluded.phone, crm_name=excluded.crm_name, seen_at=excluded.seen_at",
+                     (name, v["user_id"], v["phone"], resolve(managers, name, v["phone"]), now))
 
 
 def main() -> int:
@@ -84,7 +101,7 @@ def main() -> int:
     ap.add_argument("--show", action="store_true")
     a = ap.parse_args()
     since = datetime.fromisoformat(a.since).replace(tzinfo=MSK)
-    msgs = asyncio.run(fetch(since))
+    msgs, senders = asyncio.run(fetch(since))
     replies: dict[int, list[dict]] = {}
     for m in msgs:
         if m["reply_to"]:
@@ -104,6 +121,7 @@ def main() -> int:
     conn = sqlite3.connect(str(ROOT / "data" / "dashboard.db"), timeout=60)
     conn.executescript(SCHEMA)
     conn.executemany("INSERT OR REPLACE INTO zalogi_cash VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    save_senders(conn, senders)
     conn.commit()
     print(f"прочитано сообщений {len(msgs)}, приходов {len(rows)} на {sum(r[2] for r in rows):,.0f} ₽; без пояснения менеджера {sum(1 for r in rows if not r[7])}".replace(",", " "))
     if a.show:

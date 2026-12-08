@@ -91,7 +91,16 @@ def sync_group(conn, since: str) -> int:
 
 def _rows(conn) -> list[dict]:
     conn.row_factory = __import__("sqlite3").Row
-    return [dict(r) for r in conn.execute("SELECT * FROM cash_ops ORDER BY received_at DESC, id DESC")]
+    rows = [dict(r) for r in conn.execute("SELECT * FROM cash_ops ORDER BY received_at DESC, id DESC")]
+    try:     # имя менеджера как в CRM (загрузчик сопоставляет отправителя по телефону), а не как в телефонной книге владельца
+        crm = {r[0]: r[1] for r in conn.execute("SELECT name, crm_name FROM tg_senders WHERE crm_name != ''")}
+    except Exception:   # noqa: BLE001 — таблицы ещё нет
+        crm = {}
+    for r in rows:
+        r["manager_tg"] = r.get("manager") or ""
+        if r["manager_tg"] in crm:
+            r["manager"] = crm[r["manager_tg"]]
+    return rows
 
 
 def _get(conn, oid: int) -> dict:
