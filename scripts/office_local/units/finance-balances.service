@@ -1,0 +1,11 @@
+[Unit]
+Description=Финансы (офис): балансы из 1С
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=user
+WorkingDirectory=/home/user/finance
+EnvironmentFile=/home/user/finance/secrets.conf
+ExecStart=/usr/bin/flock -w 1200 /tmp/finance-1c.lock /home/user/finance/scripts/office_local/pull_1c_balances_local.sh
+TimeoutStartSec=25min

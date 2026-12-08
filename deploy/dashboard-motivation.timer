@@ -1,0 +1,9 @@
+[Unit]
+Description=Дашборд: кэш сделок для «Мотивации» каждые 3 часа
+
+[Timer]
+OnCalendar=*-*-* 00/3:10:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -528,29 +528,36 @@ class CrmWriter:
 
     def create_task(
         self, *, order_id: str, name: str, due_at: str, responsible_id: str,
-        type_id: str, description: str = "",
+        type_id: str, description: str = "", initiator_id: str = "",
     ) -> str | None:
         """Задача менеджеру по заявке. Возвращает её идентификатор.
+
+        Метод `POST /diary-tasks` (не `/diaries`: тот отвечал 500 на любое тело). Подсказал разработчик Synergy 02.12.2026,
+        проверено вживую 04.12.2026: тип задачи (5305 «Тёплые») и связь с заявкой ложатся, срок сохраняется как есть.
+        `initiator_id` — автор задачи: без него Synergy ставит пустого, и задача не попадает в счёт «поставлено» личного дашборда
+        (он считает по `initiator-id`).
 
         `due_at` — срок в ISO с часовым поясом, как его отдаёт CRM
         («2026-10-01T13:19:00.000+03:00»). Без пояса Synergy считает время по
         Гринвичу, и задача на утро встаёт на ночь.
         """
-        attributes: dict[str, Any] = {"name": name[:250], "due-date": due_at,
-                                      "responsible-id": int(responsible_id)}
+        attributes: dict[str, Any] = {"name": name[:250], "due-date": due_at}
         if description:
             attributes["description"] = description
-        payload = {"data": {"type": "diaries", "attributes": attributes, "relationships": {
+        rels: dict[str, Any] = {
             "order": {"data": {"type": "orders", "id": str(order_id)}},
             "responsible": {"data": {"type": "users", "id": str(responsible_id)}},
             "diary-type": {"data": {"type": "diary-types", "id": str(type_id)}},
-        }}}
+        }
+        if initiator_id:
+            rels["initiator"] = {"data": {"type": "users", "id": str(initiator_id)}}
+        payload = {"data": {"type": "diary-tasks", "attributes": attributes, "relationships": rels}}
         if self.dry_run:
             logger.info("сухой прогон: задача «%s» по заявке %s на %s, ответственный %s",
                         name, order_id, due_at[:16], responsible_id)
             return None
         try:
-            data = self._client.post("diaries", payload)
+            data = self._client.post_once("diary-tasks", payload)     # создание строки: без автоповтора на 429/таймауте
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("задача по заявке %s не завелась: %s", order_id, exc)
             return None

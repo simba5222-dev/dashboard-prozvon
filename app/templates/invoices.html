@@ -163,7 +163,7 @@ $("#rows").addEventListener("click", e => {
 async function openDrawer(id) {
   if (!askUser()) { toast("Укажите имя — оно нужно для журнала", true); return; }
   const r = S.rows.find(x => x.id === id); if (!r) return;
-  CUR = {inv: r, deals: []}; PICK = r.deal_id || "";
+  CUR = {inv: r, deals: []}; PICK = r.deal_id || ""; DQ = "";
   $("#d-title").textContent = `Счёт ${r.number}: ${rub(r.amount)}`;
   $("#d-sub").textContent = `${r.payer_name || "клиент не указан"} · ${fd(r.issued)} · ${r.status === "paid" ? "оплачен" : "остаток " + rub(r.balance)}`;
   $("#d-body").innerHTML = '<div class="spin">Ищу сделки клиента…</div>'; $("#d-foot").innerHTML = "";
@@ -174,11 +174,21 @@ async function openDrawer(id) {
 function closeDrawer() { $("#shade").classList.remove("open"); $("#drawer").classList.remove("open"); CUR = null; }
 $("#d-x").onclick = closeDrawer; $("#shade").onclick = closeDrawer;
 
+let DQ = "";
+function dealMatches(d) {
+  const q = DQ.trim().toLowerCase(); if (!q) return true;
+  const hay = [d.number, d.name, d.address, d.transport, d.manager, d.stage, d.client, d.contact, fd(d.created), d.created, d.start ? fd(d.start) : ""].join(" ").toLowerCase();
+  return q.split(/\s+/).every(w => hay.includes(w));
+}
+function dealsHtml() {
+  const list = CUR.deals.filter(dealMatches);
+  return list.length ? list.map(dealPick).join("") : '<div class="box" style="color:#6b7480">По запросу сделок нет. Очистите поиск.</div>';
+}
 function dealPick(d) {
   return `<div class="deal-pick ${d.sum_match || d.key_match ? "match" : ""} ${PICK === d.id ? "sel" : ""}" data-deal="${d.id}">
     <input type="radio" name="dp" ${PICK === d.id ? "checked" : ""} tabindex="-1">
-    <div><div class="t">${lnk("deals", d.id, esc(d.name || "Без названия"))} <span class="dim">№${esc(d.number)}</span>${d.key_match ? '<span class="tag g">номер 1С в названии</span>' : ""}${d.sum_match ? '<span class="tag g">сумма совпала</span>' : ""}</div>
-      <div class="m">${esc(d.stage || "—")} · создана ${fd(d.created)}${d.manager ? " · менеджер " + esc(d.manager) : ""}</div></div>
+    <div><div class="t">${lnk("deals", d.id, esc(d.name || "Без названия"))} <span class="dim">№${esc(d.number)}</span> <span class="tag" style="background:#eef1f6;color:#3a4452">создана ${fd(d.created)}</span>${d.key_match ? '<span class="tag g">номер 1С в названии</span>' : ""}${d.sum_match ? '<span class="tag g">сумма совпала</span>' : ""}</div>
+      <div class="m">${esc(d.stage || "—")}${d.manager ? " · менеджер " + esc(d.manager) : ""}</div></div>
     <div class="nums"><b>${d.total ? rub(d.total) : "—"}</b><div>оплачено ${rub(d.paid)}</div></div>
     <div class="info"><div><span>Клиент</span><b>${d.client_id ? lnk("companies", d.client_id, esc(d.client || "не указан")) : esc(d.client || "не указан")}</b></div>
       <div><span>Транспорт</span><b>${esc(d.transport || "не указан")}</b></div>
@@ -198,14 +208,16 @@ function renderDrawer() {
       <div>Сделка сейчас</div><div>${r.deal_id ? lnk("deals", r.deal_id, esc(r.deal_name || "") + " №" + esc(r.deal_number)) : "не привязан"}</div></div></div>
     <div class="deals"><h3>К какой сделке относится счёт</h3>
       <div class="invnote">Платежи по этому счёту потом будут привязываться к выбранной сделке сами. Подходящие по сумме и номеру 1С подсвечены.</div>
-      <div id="deal-list">${CUR.deals.length ? CUR.deals.map(dealPick).join("") : '<div class="box" style="color:#6b7480">У клиента нет сделок в Synergy. Найдите другую компанию поиском ниже.</div>'}</div>
+      <div class="find" style="margin:0 0 10px"><input id="dq" placeholder="Поиск по сделке: номер, название, адрес, техника, менеджер, дата (например 05.12)" value="${esc(DQ)}"></div>
+      <div id="deal-list">${CUR.deals.length ? dealsHtml() : '<div class="box" style="color:#6b7480">У клиента нет сделок в Synergy. Найдите другую компанию поиском ниже.</div>'}</div>
       <div class="find"><input id="cq" placeholder="Нужна другая компания? Название или ИНН"><button class="btn ghost" id="cgo">Найти</button></div>
       <div class="cres" id="cres"></div></div>`;
   bindPicks(); renderFoot();
+  $("#dq").oninput = e => { DQ = e.target.value; $("#deal-list").innerHTML = dealsHtml(); bindPicks(); };
   $("#cgo").onclick = findCompany; $("#cq").onkeydown = e => { if (e.key === "Enter") findCompany(); };
 }
 function bindPicks() {
-  document.querySelectorAll(".deal-pick").forEach(c => c.onclick = e => { if (e.target.closest("a")) return; PICK = c.dataset.deal; $("#deal-list").innerHTML = CUR.deals.map(dealPick).join(""); bindPicks(); renderFoot(); });
+  document.querySelectorAll(".deal-pick").forEach(c => c.onclick = e => { if (e.target.closest("a")) return; PICK = c.dataset.deal; $("#deal-list").innerHTML = dealsHtml(); bindPicks(); renderFoot(); });
 }
 function renderFoot() {
   const r = CUR.inv, changed = PICK && PICK !== (r.deal_id || "");
@@ -227,7 +239,7 @@ async function findCompany() {
     $("#cres").innerHTML = j.companies.length ? j.companies.map(c => `<button data-c="${c.id}">${esc(c.name)} <span class="dim">· ИНН ${esc(c.inn || "—")}</span></button>`).join("") : '<div class="dim">Ничего не найдено</div>';
     document.querySelectorAll("[data-c]").forEach(b => b.onclick = async () => {
       $("#deal-list").innerHTML = '<div class="spin">Загружаю сделки…</div>';
-      try { const k = await jget(api(`/inv/${CUR.inv.id}/deals?company=${b.dataset.c}`)); CUR.deals = k.deals; PICK = ""; $("#deal-list").innerHTML = k.deals.length ? k.deals.map(dealPick).join("") : '<div class="box">У этой компании нет сделок</div>'; $("#cres").innerHTML = ""; bindPicks(); renderFoot(); }
+      try { const k = await jget(api(`/inv/${CUR.inv.id}/deals?company=${b.dataset.c}`)); CUR.deals = k.deals; PICK = ""; DQ = ""; $("#deal-list").innerHTML = k.deals.length ? dealsHtml() : '<div class="box">У этой компании нет сделок</div>'; $("#cres").innerHTML = ""; bindPicks(); renderFoot(); }
       catch (e) { toast(e.message, true); }
     });
   } catch (e) { $("#cres").innerHTML = ""; toast(e.message, true); }

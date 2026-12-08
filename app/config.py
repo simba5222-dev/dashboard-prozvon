@@ -225,6 +225,7 @@ class Settings(BaseSettings):
     period_return_stage: str = Field(default="15770", description="Этап, на который возвращается сделка, если рапорта нет или помощник сообщил, что рапорт не тот (по умолчанию «Работаем»).")
     period_unlock_field: str = Field(default="", description="Поле сделки (например custom-12345), которым в CRM включается «запрет редактирования»: перед возвратом этапа в него пишется period_unlock_value. Пусто — снимать нечем.")
     period_unlock_value: str = Field(default="", description="Что записать в period_unlock_field, чтобы снять запрет (пусто — очистить поле).")
+    payment_auto: str = Field(default="off", description="Автопривязка платежа к сделкам по номеру счёта в назначении: off — выключена, show — только план владельцу в MAX, ничего не пишет, on — разносит сама.")
     period_notify_user: str = Field(default="15348652", description="Кому в личку MAX слать отчёт о закрытии периода (user_id).")
     invoice_chat_id: str = Field(default="", description="Номер группы MAX «Счета менеджеров».")
     max_token: str = Field(default="", description="Токен бота MAX (тот же, что у /home/claude/max).")

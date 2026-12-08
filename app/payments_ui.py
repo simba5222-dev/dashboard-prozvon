@@ -742,15 +742,14 @@ def api_candidates(request: Request, pid: str, company: str = ""):
                 seen.add(d["id"])
                 d["company_id"] = cid
                 deals.append(d)
-    deals.sort(key=lambda d: d["created"], reverse=True)
-    deals.sort(key=lambda d: (not d["key_match"], not d["sum_match"]))   # сначала номер 1С в названии, потом совпавшая сумма, дальше новые
+    deals.sort(key=lambda d: (d["created"], int(d["id"]) if str(d["id"]).isdigit() else 0), reverse=True)   # 08.12.2026: строго от новых к старым; совпадения подсвечены, но наверх не поднимаются
     inv = [{"inv": l.get("inv"), "inv_date": l.get("inv_date"), "inv_sum": l.get("inv_sum"), "inv_comment": l.get("inv_comment"),
             "rel": l.get("rel"), "rel_comment": l.get("rel_comment")} for l in (item.get("lines") or [])]
     invoices = _client_invoices(cl, comp_ids, keys, company_only=bool(company))
     mg = {r[0]: r[1] for r in conn.execute("SELECT synergy_id, fio FROM inv_manager")}
     for i in invoices:
         i["manager"] = mg.get(i["id"], "")
-    return {"payment": {k: row[k] for k in row.keys() if k != "description"}, "purpose": row["purpose"], "onec": inv, "deals": deals[:60],
+    return {"payment": {k: row[k] for k in row.keys() if k != "description"}, "purpose": row["purpose"], "onec": inv, "deals": deals[:100],
             "companies": comp_ids, "invoices": invoices}
 
 
@@ -886,9 +885,8 @@ def api_inv_deals(request: Request, iid: str, company: str = ""):
         for d in _company_deals(cl, cid, sums, keys):
             if d["id"] not in seen:
                 seen.add(d["id"]); deals.append(d)
-    deals.sort(key=lambda d: d["created"], reverse=True)
-    deals.sort(key=lambda d: (not d["key_match"], not d["sum_match"]))
-    return {"invoice": dict(row), "deals": deals[:60]}
+    deals.sort(key=lambda d: (d["created"], int(d["id"]) if str(d["id"]).isdigit() else 0), reverse=True)   # 08.12.2026: строго от новых к старым; совпадения подсвечены, но наверх не поднимаются
+    return {"invoice": dict(row), "deals": deals[:100]}
 
 
 @router.post("/payments/api/inv/{iid}/deal")

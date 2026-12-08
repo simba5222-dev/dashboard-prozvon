@@ -10,8 +10,10 @@ from __future__ import annotations
 
 ROLES = ("all", "finance", "calls")
 FINANCE_PREFIXES = ("/payments", "/uat-test", "/api/synergy-invoice-request-hook", "/api/synergy-upd-request-hook",
-                    "/api/synergy-period-closed-hook", "/api/synergy-deal-company-hook", "/login", "/logout", "/_auth")
-COMMON_PREFIXES = ("/health", "/static", "/docs", "/openapi.json", "/redoc")
+                    "/api/synergy-period-closed-hook", "/api/synergy-deal-company-hook")
+# Вход (страница, выход, проверка для nginx) нужен на обоих серверах: личный дашборд менеджера (Кудрин) живёт в Амстердаме
+# и входит через /_auth/kudrin. 04.12.2026 при роли calls они были закрыты и дашборд Кудрина отвечал 500.
+COMMON_PREFIXES = ("/health", "/static", "/docs", "/openapi.json", "/redoc", "/login", "/logout", "/_auth")
 
 
 def is_finance_path(path: str) -> bool:

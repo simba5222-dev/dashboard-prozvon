@@ -1106,6 +1106,24 @@ async def leads_approve(request: Request, uid: str, back: int = 0) -> Any:
     return RedirectResponse(f"{base}/leads", status_code=303)
 
 
+@app.get("/motivation", response_class=HTMLResponse)
+async def motivation_page(request: Request, who: str = "ткачевин") -> Any:
+    """Мотивация менеджеров: недельные показатели в графиках и сравнение с прошлой неделей (только владелец)."""
+    from fastapi import HTTPException
+    from starlette.concurrency import run_in_threadpool
+    from app import motivation
+    ctx = _base_context(request)
+    if ctx["manager_view"]:
+        raise HTTPException(status_code=404)
+    logins = [m[0] for m in motivation.MANAGERS]
+    who = who if who in logins else logins[0]
+    conn = request.app.state.db
+    names = {r["vats_login"]: r["display_name"] for r in conn.execute("SELECT vats_login, display_name FROM managers")}
+    data = await run_in_threadpool(motivation.build, conn, who)
+    ctx.update(data=data, who=who, tabs=[(l, " ".join(names.get(l, l).split()[:2])) for l in logins], cache_time=motivation.cache_time(), rate=int(motivation.BONUS_RATE * 100))
+    return TEMPLATES.TemplateResponse("motivation.html", ctx)
+
+
 @app.get("/quality", response_class=HTMLResponse)
 async def quality_page(request: Request) -> Any:
     """Точность просева на проверочном наборе — цифрой, а не на ощупь.

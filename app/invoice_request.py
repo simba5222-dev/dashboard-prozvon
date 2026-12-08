@@ -110,8 +110,12 @@ def build_text(deal: dict[str, Any], managers: list[str], deal_id: str, company:
                        f"   услуга {money(main)} + доставка {money(d_sum)} (рейсов {trips} × {money(trip_price)})"]
     else:
         total_lines = ["", f"💰 ИТОГО к счёту: {money(main)}"] + ([f"   ⚠️ доставка не учтена: {d_why}"] if d_why else [])
+    org = customs.get("custom-84")          # «Юр лицо З» — от какой нашей организации выставлять счёт (07.12.2026, просьба владельца)
+    org = (org[0] if isinstance(org, (list, tuple)) and org else (org or ""))
+    org = str(org).strip()
     lines = [f"🧾 Запрос счёта по сделке №{a.get('number') or deal_id}",
              f"Клиент: {client}",
+             f"Выставить счёт от: {org}" if org else "⚠️ Выставить счёт от: Юр лицо З в сделке не указано — уточните у менеджера",
              "Транспорт: " + ("; ".join(transports) if transports else "не указан"),
              f"Начало работ: {field(body, 'Начало работ')}",
              f"Адрес объекта: {field(body, 'Адрес объекта')}",
@@ -358,6 +362,32 @@ def handle_webhook_sync(payload: dict) -> None:
         release_webhook(conn, "invoice", deal_id)
 
 
+def deal_transports(client: Any, deal_id: str) -> list[str]:
+    """Названия техники для запроса: карточки транспорта сделки, а если их нет — «Тип транспорта» самой сделки (08.12.2026)."""
+    transports: list[str] = []
+    try:
+        trs = client.get(f"deals/{deal_id}/transports", include="transport-type")
+        types = {i["id"]: (i.get("attributes") or {}).get("name") for i in trs.get("included") or []
+                 if i.get("type") == "transport-types"}
+        for tr in trs.get("data") or []:
+            n = transport_name(tr, types)
+            if n:
+                transports.append(n)
+    except Exception as e:  # noqa: BLE001
+        logger.info("запрос счёта: транспорт сделки %s не прочитать (%s)", deal_id, e)
+    if not transports:   # карточек техники в сделке нет — берём «Тип транспорта» самой сделки (08.12.2026: писали «не указан» при заполненном типе)
+        try:
+            r = client.get(f"deals/{deal_id}", include="transport-type")
+            tid = ((((r.get("data") or {}).get("relationships") or {}).get("transport-type") or {}).get("data") or {}).get("id")
+            n = clean_name(str(next((i["attributes"].get("name") for i in r.get("included") or []
+                                    if i.get("type") == "transport-types" and i.get("id") == tid), "") or ""))
+            if n:
+                transports.append(n)
+        except Exception as e:  # noqa: BLE001
+            logger.info("запрос счёта: тип транспорта сделки %s не прочитать (%s)", deal_id, e)
+    return transports
+
+
 def _handle_locked(deal_id: str, s: Any, conn: sqlite3.Connection) -> None:
     from app.collector import SynergyClient
 
@@ -408,17 +438,7 @@ def _handle_locked(deal_id: str, s: Any, conn: sqlite3.Connection) -> None:
                     normalize_client(client, deal, deal_id, body_inn or inn, bool(s.invoice_fix_client)))
     except Exception as e:  # noqa: BLE001
         logger.warning("запрос счёта: сделка %s: замена контакта на компанию не удалась (%s)", deal_id, e)
-    transports: list[str] = []
-    try:
-        trs = client.get(f"deals/{deal_id}/transports", include="transport-type")
-        types = {i["id"]: (i.get("attributes") or {}).get("name") for i in trs.get("included") or []
-                 if i.get("type") == "transport-types"}
-        for tr in trs.get("data") or []:
-            n = transport_name(tr, types)
-            if n:
-                transports.append(n)
-    except Exception as e:  # noqa: BLE001
-        logger.info("запрос счёта: транспорт сделки %s не прочитать (%s)", deal_id, e)
+    transports = deal_transports(client, deal_id)
     extra: list[str] = []
     try:
         from app import freight_deals

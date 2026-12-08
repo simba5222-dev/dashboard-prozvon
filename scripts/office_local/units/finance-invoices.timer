@@ -1,0 +1,10 @@
+[Unit]
+Description=Финансы (офис): счета из 1С
+
+[Timer]
+OnBootSec=6min
+OnUnitActiveSec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -49,3 +49,11 @@ def test_background_parts_do_not_overlap():
         assert roles.wants("all", part)
     assert roles.wants("finance", "finance") and not roles.wants("finance", "calls")
     assert roles.wants("calls", "calls") and not roles.wants("calls", "finance")
+
+
+def test_login_and_auth_open_in_every_role():
+    """Личный дашборд менеджера живёт на сервере звонков и входит через /_auth: при роли calls вход должен работать (500 у Кудрина 04.12.2026)."""
+    from app import roles
+    for path in ("/login", "/logout", "/_auth/kudrin"):
+        assert not roles.is_finance_path(path)
+        assert any(path.startswith(p) for p in roles.COMMON_PREFIXES)

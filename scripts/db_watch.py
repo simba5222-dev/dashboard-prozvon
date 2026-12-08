@@ -83,7 +83,9 @@ def main() -> int:
     wal_mb = wal.stat().st_size / 1048576 if wal.exists() else 0.0
     ok = probe_write(DB)
     state = json.loads(STATE.read_text()) if STATE.exists() else {}
-    new, msgs = evaluate(state, wal_mb, ok, sync_age_min(DB))
+    from app.config import get_settings
+    # после переноса финансов на офис (роль calls) платежи в этой базе не обновляются — это норма, а не поломка
+    new, msgs = evaluate(state, wal_mb, ok, None if get_settings().role == "calls" else sync_age_min(DB))
     print(f"журнал записи {wal_mb:.1f} МБ, запись {'проходит' if ok else 'НЕ проходит'}, подряд неудач {new['lock_fails']}, сообщений {len(msgs)}")
     for m in msgs:
         print(m)

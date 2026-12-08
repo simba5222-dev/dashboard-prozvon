@@ -1,0 +1,11 @@
+[Unit]
+Description=Финансы (офис): сторож закрытия периода сделок
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=user
+WorkingDirectory=/home/user/finance
+EnvironmentFile=/home/user/finance/secrets.conf
+ExecStart=/home/user/finance/.venv/bin/python scripts/period_close_sweep.py
+TimeoutStartSec=25min

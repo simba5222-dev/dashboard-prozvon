@@ -748,6 +748,20 @@ def revert_stage(client: Any, s: Any, deal_id: str) -> tuple[bool, str, str]:
     return True, name, note
 
 
+def manager_line(client: Any, deal: dict[str, Any]) -> str:
+    """Строка «Менеджер: ФИО» для сообщений владельцу (07.12.2026: по сообщению «возвращена на этап» было не понять, чья сделка).
+    Не прочитали — пишем об этом прямо, а не молчим."""
+    uid = rel_id(deal, "responsible")
+    if not uid:
+        return "Менеджер: не указан\n"
+    try:
+        from app.invoice_request import person
+        n = person((client.get(f"users/{uid}").get("data") or {}).get("attributes") or {})
+    except Exception:  # noqa: BLE001
+        n = ""
+    return f"Менеджер: {n or 'не удалось прочитать (id ' + uid + ')'}\n"
+
+
 def reject_closing(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str, Any], deal_id: str, stage_id: str, reason: str,
                    notify: Any = None, *, who: str = "система") -> str:
     """Закрытие не может быть принято (рапорта нет): ничего ещё не делали, поэтому только возвращаем этап и пишем менеджеру."""
@@ -757,10 +771,10 @@ def reject_closing(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str
                  ("reverted", f"{who}: {reason}; этап {'возвращён' if ok else 'НЕ возвращён'}: {note}"[:500], str(deal_id), str(stage_id)))
     conn.commit()
     if ok:
-        text = (f"⛔ Сделка №{number} возвращена на этап «{stage_name}»: {reason}.\n"
+        text = (f"⛔ Сделка №{number} возвращена на этап «{stage_name}»: {reason}.\n{manager_line(client, deal)}"
                 f"Прикрепите рапорт во вкладку «Документы» и снова переведите сделку на «{STAGE_NAMES.get(stage_id, stage_id)}».\n{DEAL_URL.format(deal_id)}")
     else:
-        text = (f"⛔ По сделке №{number} {reason}, но вернуть этап «{stage_name}» не удалось: {note}.\n"
+        text = (f"⛔ По сделке №{number} {reason}, но вернуть этап «{stage_name}» не удалось: {note}.\n{manager_line(client, deal)}"
                 f"Верните этап вручную и прикрепите рапорт.\n{DEAL_URL.format(deal_id)}")
     _tell_manager(conn, s, client, deal, text)
     if notify:
@@ -771,7 +785,10 @@ def reject_closing(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str
 def _tell_manager(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str, Any], text: str) -> None:
     try:
         from app.invoice_request import send_to_manager
-        send_to_manager(conn, s, client, deal, text)
+        sent = send_to_manager(conn, s, client, deal, text)
+        # 07.12.2026: раньше «не подключил MAX» и «отправлено» выглядели в журнале одинаково — никак
+        logger.info("период: сообщение менеджеру по сделке %s: %s", deal.get("id") or (deal.get("attributes") or {}).get("number"),
+                    "отправлено" if sent else "НЕ отправлено (нет ответственного или не подключил бота MAX)")
     except Exception:  # noqa: BLE001
         logger.exception("период: сообщение менеджеру")
 
@@ -848,12 +865,12 @@ def helper_rejected(conn: sqlite3.Connection, s: Any, client: Any, deal_id: str,
     conn.commit()
     done = "\n".join(f"• {x}" for x in lines)
     if ok:
-        manager = (f"⛔ Помощник ({who}) сообщил по сделке №{number}: {reason}.\nСделка возвращена на этап «{stage_name}»."
+        manager = (f"⛔ Помощник ({who}) сообщил по сделке №{number}: {reason}.\n{manager_line(client, deal)}Сделка возвращена на этап «{stage_name}»."
                    + (f"\nОтменено:\n{done}" if done else "") +
                    f"\nПрикрепите правильный рапорт и снова переведите сделку на «{STAGE_NAMES.get(stage_id, stage_id)}».\n{DEAL_URL.format(deal_id)}")
         group = f"✅ Принято: сделка №{number} возвращена на этап «{stage_name}», менеджер уведомлён." + (f"\nОтменено:\n{done}" if done else "")
     else:
-        manager = (f"⛔ Помощник ({who}) сообщил по сделке №{number}: {reason}. Вернуть этап «{stage_name}» не удалось: {note}.\n"
+        manager = (f"⛔ Помощник ({who}) сообщил по сделке №{number}: {reason}. Вернуть этап «{stage_name}» не удалось: {note}.\n{manager_line(client, deal)}"
                    + (f"Отменено:\n{done}\n" if done else "") + f"Верните этап вручную.\n{DEAL_URL.format(deal_id)}")
         group = f"⚠️ Сделка №{number}: этап вернуть не удалось ({note}). Менеджер и владелец уведомлены."
     _tell_manager(conn, s, client, deal, manager)

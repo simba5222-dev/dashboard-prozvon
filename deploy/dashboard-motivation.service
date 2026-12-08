@@ -1,0 +1,12 @@
+[Unit]
+Description=Дашборд: обновление кэша сделок для страницы «Мотивация» (только чтение CRM)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=claude
+Group=claude
+UMask=0002
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/.venv/bin/python scripts/motivation_refresh.py
+TimeoutStartSec=15min

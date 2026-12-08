@@ -486,6 +486,7 @@ def loop(settings: Any, make_client: Any, connect_db: Any) -> None:
     last_group = 0.0
     while True:
         try:
+            conn.commit()      # конец прежней транзакции: иначе соединение держит старый снимок WAL и запись маркера падает «database is locked» (04.12.2026: ~3 раза в минуту, журнал записи 1,2 ГБ)
             m = one(conn.execute("SELECT value FROM max_state WHERE key = 'marker'"))
             params = {"timeout": 8, "types": "bot_started,message_callback,message_created"}
             if m:

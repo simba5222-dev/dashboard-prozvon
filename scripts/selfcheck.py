@@ -33,6 +33,10 @@ from app.db import connect  # noqa: E402
 TIMERS = ("dashboard-collect", "dashboard-records", "dashboard-leads",
           "dashboard-order-analysis", "dashboard-payments", "dashboard-deal-payments", "dashboard-invoices", "dashboard-uat-1c", "dashboard-zalogi-cash")
 
+# После переноса финансов на офис (DASH_ROLE=calls) их таймеры здесь выключены намеренно
+if get_settings().role == "calls":
+    TIMERS = tuple(t for t in TIMERS if t not in ("dashboard-payments", "dashboard-deal-payments", "dashboard-invoices", "dashboard-uat-1c", "dashboard-zalogi-cash") or t == "dashboard-zalogi-cash")
+
 # Слова, по которым в логах видно обрыв. «locked» отдельно: эта ошибка
 # выглядит безобидной строкой в конце файла, а означает потерянный день.
 FAILURE_MARKERS = ("Traceback", "database is locked", "CRITICAL")

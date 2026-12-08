@@ -2,13 +2,13 @@ from app.invoice_request import build_text, field, plain, clean_name
 
 DEAL = {"attributes": {"number": 66877, "description":
         "№заявки: Заявка-1<br>Начало работ: 23.11.2026<br>ИНН З: 7729702280<br>Адрес объекта: СПб, Фрунзенский<br>Ц наша: 3375.0<br>Выручка 2022: ",
-        "customs": {"custom-83": "3375.0", "custom-27801": "8.0", "custom-27802": ["Час"]}}}
+        "customs": {"custom-83": "3375.0", "custom-27801": "8.0", "custom-27802": ["Час"], "custom-84": ["СК Техноресурс"]}}}
 
 
 def test_format_matches_owner_template():
     t = build_text(DEAL, ["Олег Мущенко", "Анна П."], "3643670", "АО \"ГСТ\"", "", ["Экскаватор погрузчик"])
     assert t.splitlines() == [
-        "🧾 Запрос счёта по сделке №66877", 'Клиент: АО "ГСТ" ИНН : 7729702280', "Транспорт: Экскаватор погрузчик", "Начало работ: 23.11.2026",
+        "🧾 Запрос счёта по сделке №66877", 'Клиент: АО "ГСТ" ИНН : 7729702280', "Выставить счёт от: СК Техноресурс", "Транспорт: Экскаватор погрузчик", "Начало работ: 23.11.2026",
         "Адрес объекта: СПб, Фрунзенский", "Ц наша: 3375.0", "Кол-во ед: 8", "Ед: Час", "Сумма за услугу: 27 000 ₽",
         "https://app.synergycrm.ru/deals/3643670", "Менеджер(ы): Олег Мущенко, Анна П.", "", "💰 ИТОГО к счёту: 27 000 ₽"]
 
@@ -66,3 +66,32 @@ def test_total_warns_when_delivery_incomplete():
 def test_total_when_sum_cannot_be_computed():
     t = build_text({"attributes": {"description": "", "customs": {}}}, [], "1")
     assert "Сумма счёта: не указана" in t and "ИТОГО" not in t
+
+
+def test_org_missing_is_flagged():
+    """Юр лицо З не заполнено — в запросе явное предупреждение, а не молчание (07.12.2026)."""
+    t = build_text({"attributes": {"description": "", "customs": {}}}, [], "1")
+    assert "⚠️ Выставить счёт от: Юр лицо З в сделке не указано" in t
+
+
+class _Stub:
+    def __init__(self, cards, deal_type):
+        self.cards, self.deal_type = cards, deal_type
+
+    def get(self, path, **kw):
+        if path.endswith("/transports"):
+            return {"data": self.cards, "included": []}
+        return {"data": {"relationships": {"transport-type": {"data": {"type": "transport-types", "id": "80"}}}},
+                "included": [{"type": "transport-types", "id": "80", "attributes": {"name": self.deal_type}}]}
+
+
+def test_transport_falls_back_to_deal_type():
+    """Карточек техники в сделке нет, тип транспорта указан на сделке — пишем его, а не «не указан» (сделка 67014)."""
+    from app.invoice_request import deal_transports
+    assert deal_transports(_Stub([], "Фронтальный погрузчик"), "1") == ["Фронтальный погрузчик"]
+
+
+def test_transport_cards_win_over_deal_type():
+    from app.invoice_request import deal_transports
+    card = {"attributes": {"brand": "JCB 3CX"}, "relationships": {}}
+    assert deal_transports(_Stub([card], "Фронтальный погрузчик"), "1") == ["JCB 3CX"]

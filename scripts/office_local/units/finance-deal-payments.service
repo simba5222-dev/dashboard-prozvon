@@ -1,0 +1,11 @@
+[Unit]
+Description=Финансы (офис): платежи по сделкам в CRM
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=user
+WorkingDirectory=/home/user/finance
+EnvironmentFile=/home/user/finance/secrets.conf
+ExecStart=/home/user/finance/.venv/bin/python scripts/sync_deal_payments.py --all --apply
+TimeoutStartSec=25min
