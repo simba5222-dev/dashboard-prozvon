@@ -99,6 +99,7 @@ def refresh_order_index(conn: sqlite3.Connection, client: SynergyClient,
             created_at=detail["created_at"], updated_at=detail["updated_at"],
             fetched_at=now.isoformat(),
         )
+        conn.commit()    # не держать блокировку записи, пока ходим за следующей заявкой в Synergy (иначе остальные службы ловят «database is locked»)
         fetched += 1
     conn.commit()
     set_state(conn, INDEX_MARK, now.isoformat())
@@ -141,6 +142,7 @@ def pull_helper_links(conn: sqlite3.Connection, client: SynergyClient, *,
             save_call_order_link(conn, uid, order_id, "helper",
                                  synergy_call_id=str(call["id"]), confidence="помощник",
                                  at=now.isoformat())
+            conn.commit()    # то же: блокировку записи на время запроса следующей страницы не держим
             found += 1
         if reached_old:
             break
