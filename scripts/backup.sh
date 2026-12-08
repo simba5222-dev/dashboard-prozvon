@@ -24,7 +24,7 @@ PROD_HOST=root@91.220.109.49
 PROD_KEY=/home/agent/.ssh/ru-proxy_ed25519
 SSH="ssh -o ConnectTimeout=15 -o BatchMode=yes -i $PROD_KEY"
 KEEP_DAYS=30
-RECORD_KEEP_DAYS=60
+RECORD_KEEP_DAYS=90    # решение владельца 08.12.2026: 90 дней (раньше 60)
 STAMP=$(date +%Y%m%d-%H%M%S)
 LOG="$LOCAL/backup.log"
 
@@ -62,7 +62,8 @@ echo "настройки и конфиги сняты"
 #     Неразобранные не трогаем никогда, независимо от возраста — иначе
 #     причина, почему звонок застрял, никогда не найдётся.
 #     08.10.2026: обнаружено по росту /opt/backups/ams на боевом сервере.
-"$DASH/.venv/bin/python" "$DASH/scripts/cleanup_old_records.py" --days $RECORD_KEEP_DAYS --apply \
+# Запуск от claude: .env проекта читает только он (под agent чистка падала «PermissionError: .env» каждую ночь, 08.12.2026 нашли в backup.log).
+sudo -n -u claude "$DASH/.venv/bin/python" "$DASH/scripts/cleanup_old_records.py" --days $RECORD_KEEP_DAYS --apply \
     || echo "предупреждение: чистка старых записей не выполнена"
 
 # 3. Записи разговоров — зеркалом, без версий: они не меняются, только прибывают.
