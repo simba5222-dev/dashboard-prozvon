@@ -41,6 +41,9 @@ TABLES = [
     ("core.call_order_link", """call_uid text, order_id text, source text, confidence text, written_at timestamptz,
         PRIMARY KEY (call_uid, order_id)""",
      "SELECT call_uid, order_id, source, confidence, written_at FROM call_order_links", ["(order_id)"]),
+    ("core.company_merge", "dup_id text PRIMARY KEY, master_id text, inn text, merged_at timestamptz",
+     "SELECT dup_id, master_id, inn, merged_at FROM company_merges", ["(master_id)"]),
+    ("core.contact_company", "contact_id text, company_id text, PRIMARY KEY (contact_id, company_id)", "@contacts", ["(company_id)"]),
     ("core.deal", """id text PRIMARY KEY, number int, created date, company_id text, contact_id text, stage text,
         kind text, sum_z numeric, sum_i numeric""", None, ["(company_id)", "(created)"]),
 ]
@@ -61,7 +64,13 @@ def main(out=sys.stdout) -> None:
         out.write(f"DROP TABLE IF EXISTS {name};\nCREATE TABLE {name} ({ddl});\n")
         for n, cols in enumerate(idx, 1):
             out.write(f"CREATE INDEX {name.split('.')[1]}_i{n} ON {name} {cols};\n")
-        if sel is None:
+        if sel == "@contacts":
+            try:
+                mp = json.loads((ROOT / "data/warehouse/contact_company.json").read_text(encoding="utf-8"))["map"]
+            except (OSError, ValueError, KeyError):
+                mp = {}
+            rows = [(cid, co) for cid, cos in mp.items() for co in cos]
+        elif sel is None:
             try:
                 deals = json.loads((ROOT / "data/motivation/deals_new.json").read_text(encoding="utf-8"))
             except (OSError, ValueError):
