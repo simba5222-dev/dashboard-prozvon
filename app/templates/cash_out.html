@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Исходящие — залоги и оплаты исполнителям</title>
+<style>{% include '_pay_style.html' %}
+.cashwrap{padding:18px 22px}
+.cards{display:flex;gap:14px;flex-wrap:wrap;margin:0 0 14px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 18px;min-width:170px}
+.card b{display:block;font-size:22px;color:var(--money)}
+.card span{color:var(--ink2);font-size:13px}
+.filt{display:flex;gap:10px;align-items:center;margin:0 0 12px;font-size:14px;flex-wrap:wrap}
+.filt select,.filt input{padding:6px 10px;border:1px solid var(--line);border-radius:8px;font:inherit}
+.off{background:#ffe3e3;border:1px solid #f1b3b3;color:#8a1c14;border-radius:12px;padding:12px 16px;margin:0 0 14px;font-size:14px}
+.help{color:var(--ink2);font-size:13px;margin:0 0 14px;max-width:1000px;line-height:1.5}
+table.c{border-collapse:collapse;width:100%;background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+table.c th,table.c td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);font-size:14px;vertical-align:top}
+table.c th{background:#f5f6f8;color:var(--ink2);font-weight:600;font-size:13px}
+table.c tr:nth-child(even) td{background:var(--zebra)}
+.amt{text-align:right;white-space:nowrap;font-weight:700;color:var(--money)}
+.tag{display:inline-block;padding:2px 9px;border-radius:10px;font-size:12px;font-weight:700;white-space:nowrap}
+.k-Оплата{background:#e3f4e1;color:#1e7b1e}.k-Залог{background:#fff0d6;color:#a35c00}.k-Дельта{background:#e1ecff;color:#1f55c9}.k-Возврат{background:#eee;color:#555}.k-Не{background:#ffe3e3;color:#b3261e}
+.st-skipped{background:#eee;color:#777}.st-new{background:#f1f3f6;color:#555}.st-binding,.st-partial{background:#fff3dc;color:#a35c00}.st-bound{background:#e3f4e1;color:#1e7b1e}
+.acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.acts button,.acts select{padding:6px 11px;border-radius:8px;border:1px solid var(--line);background:#fff;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
+.acts button.p{background:var(--ink);color:#fff;border-color:var(--ink)}
+.acts button:hover{filter:brightness(.96)}
+.mini{font-size:12px;color:var(--ink2)}
+.ov{position:fixed;inset:0;background:rgba(20,24,32,.45);display:none;align-items:flex-start;justify-content:center;padding:4vh 16px;z-index:40;overflow:auto}
+.ov.open{display:flex}
+.dlg{background:#fff;border-radius:14px;width:min(920px,100%);padding:20px 22px;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.dlg h2{margin:0 0 4px;font-size:19px}
+.dlg .sub{color:var(--ink2);font-size:13px;margin:0 0 12px}
+.find{display:flex;gap:8px;margin:0 0 10px}
+.find input{flex:1;padding:9px 12px;border:1px solid var(--line);border-radius:9px;font:inherit}
+.btn{padding:9px 16px;border-radius:9px;border:1px solid var(--line);background:#fff;font:inherit;cursor:pointer}
+.btn.pr{background:var(--ink);color:#fff;border-color:var(--ink)}
+.btn[disabled]{opacity:.5;cursor:default}
+.deal{border:1px solid var(--line);border-radius:11px;padding:10px 14px;margin:0 0 8px;cursor:pointer;display:flex;justify-content:space-between;gap:12px}
+.deal:hover{border-color:#9aa6b8}.deal.sel{border-color:var(--ink);background:#f4f6fb}
+.deal .t{font-weight:700}.deal .m{color:var(--ink2);font-size:13px;margin-top:2px}.deal .n{text-align:right;white-space:nowrap}
+.tagc{display:inline-block;padding:1px 8px;border-radius:9px;font-size:12px;font-weight:700;margin-left:6px}.tagc.ok{background:#e3f4e1;color:#1e7b1e}.tagc.no{background:#fff0d6;color:#a35c00}
+.opt{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:0 0 10px;font-size:13px;color:var(--ink2)}
+.warnbox{background:#fff0d6;border:1px solid #f1d49a;color:#7a4b00;border-radius:10px;padding:10px 14px;margin:8px 0 0;font-size:13px}
+.res{background:#f4f9f3;border:1px solid #cfe5cc;border-radius:12px;padding:14px 16px;margin:12px 0 0;font-size:14px;line-height:1.5}
+.foot{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+.st-requested{background:#ffe9c9;color:#8a5200}.st-sent{background:#e1ecff;color:#1f55c9}.st-returned{background:#e3f4e1;color:#1e7b1e}.st-overdue{background:#ffe3e3;color:#8a1c14}
+tr.od td{background:#fff4f2 !important}
+a.lnk{color:#1f55c9;text-decoration:none;font-size:12px}
+</style>
+</head>
+<body>
+{{ shadow_banner()|safe }}
+<div class="nav">
+  <div class="logo">ТЕХНО<small>РЕСУРС</small></div>
+  <a class="on" href="#">Финансы</a>
+  <span class="sp"></span>
+</div>
+<div class="page"><div class="panel">
+  <div class="bar">
+    <div class="sections"><a href="{{ base }}/payments">Платежи</a><a href="{{ base }}/payments/invoices">Счета</a><a href="{{ base }}/payments/cash">Наличные</a><a class="on" href="{{ base }}/payments/outgoing">Исходящие</a></div>
+  </div>
+  <div class="cashwrap">
+    <p class="help">Здесь то, что менеджеры просят выплатить исполнителям через кассу: <b>залог</b> или <b>оплату</b> (сообщение «Просьба отправить / перевести…» в группе «ЗАЛОГИ 2.0»).
+      Кассир отвечает «✅» — деньги отправлены. Когда исполнитель возвращает залог, менеджер пишет «Возврат залога» со ссылкой на просьбу, и залог закрывается.
+      Красным подсвечен залог, который отправлен больше {{ overdue_days }} дней назад, а возврата нет. Страница только показывает, в группу и CRM ничего не пишет.</p>
+    <div class="cards" id="cards"></div>
+    <div class="filt">Показывать: <select id="fst"><option value="all">все</option><option value="open" selected>на контроле (не закрыто)</option><option value="requested">запрошено, касса не подтвердила</option><option value="sent">отправлено</option><option value="returned">залог возвращён</option><option value="overdue">залоги просрочены</option></select>
+      Вид: <select id="fkind"><option value="">все</option><option>Залог исполнителю</option><option>Оплата исполнителю</option></select>
+      Менеджер: <select id="fman"><option value="">все</option></select>
+      <input id="fq" placeholder="Поиск: исполнитель, получатель, телефон…" style="min-width:260px"></div>
+    <table class="c"><thead><tr><th>Дата просьбы</th><th>Вид</th><th>Сумма</th><th>Менеджер</th><th>Исполнитель / получатель</th><th>Работа</th><th>Статус</th></tr></thead><tbody id="rows"></tbody></table>
+    <div class="mini" id="info" style="margin-top:8px"></div>
+  </div>
+</div></div>
+<script>
+const BASE = "{{ base }}";
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const rub = n => (Math.round(Number(n) * 100) / 100).toLocaleString("ru-RU", {maximumFractionDigits: 2}) + " ₽";
+const dmy = s => { const d = (s || "").slice(0, 16); return d ? d.slice(8, 10) + "." + d.slice(5, 7) + "." + d.slice(2, 4) + " " + d.slice(11) : ""; };
+let ROWS = [];
+const stOf = r => r.overdue ? "overdue" : r.state;
+const STN = {requested: "запрошено, касса не подтвердила", sent: "отправлено", returned: "залог возвращён", overdue: "залог не возвращён"};
+function shown() {
+  const st = $("#fst").value, k = $("#fkind").value, m = $("#fman").value, q = $("#fq").value.trim().toLowerCase();
+  return ROWS.filter(r => (st === "all" || (st === "open" ? (r.state !== "returned" && !(r.kind.startsWith("Оплата") && r.state === "sent")) : st === "overdue" ? r.overdue : r.state === st))
+    && (!k || r.kind === k) && (!m || r.manager === m)
+    && (!q || [r.executor, r.recipient, r.phone, r.bank, r.about, r.manager].join(" ").toLowerCase().includes(q)));
+}
+function draw() {
+  const L = shown(), sum = a => a.reduce((t, r) => t + (r.amount || 0), 0);
+  const dep = ROWS.filter(r => r.kind.startsWith("Залог") && r.state === "sent"), od = dep.filter(r => r.overdue), rq = ROWS.filter(r => r.state === "requested");
+  const pay = ROWS.filter(r => r.kind.startsWith("Оплата") && r.state === "sent");
+  $("#cards").innerHTML = `<div class="card"><b>${rub(sum(dep))}</b><span>залогов у исполнителей (${dep.length}), возврата нет</span></div>
+    <div class="card"><b>${od.length}</b><span>залогов просрочено (> {{ overdue_days }} дн.) на ${rub(sum(od))}</span></div>
+    <div class="card"><b>${rq.length}</b><span>просьб, где касса не подтвердила (${rub(sum(rq))})</span></div>
+    <div class="card"><b>${rub(sum(pay))}</b><span>оплат исполнителям через кассу (${pay.length}), всего</span></div>`;
+  $("#info").textContent = L.length ? `Показано: ${L.length} из ${ROWS.length}` : "По этому фильтру ничего нет.";
+  $("#rows").innerHTML = L.length ? L.map(r => {
+    const s = stOf(r), when = dmy(r.requested_at);
+    const stx = `<span class="tag st-${s}">${STN[s]}</span>` + (r.confirmed_at ? `<div class="mini">отправлено ${dmy(r.confirmed_at)}${r.days != null && r.state === "sent" ? ` · ${r.days} дн. назад` : ""}</div>` : "")
+      + (r.returned_at ? `<div class="mini">возврат ${dmy(r.returned_at)} · ${rub(r.returned_amount)}</div>` : "");
+    return `<tr class="${r.overdue ? "od" : ""}"><td style="white-space:nowrap">${esc(when)}<div><a class="lnk" href="${esc(r.link)}" target="_blank" rel="noopener">в группе</a></div></td>
+      <td><span class="tag ${r.kind.startsWith("Залог") ? "k-Залог" : "k-Оплата"}">${esc(r.kind)}</span></td><td class="amt">${r.amount ? rub(r.amount) : "—"}</td>
+      <td><span title="${esc(r.manager_tg)}">${esc(r.manager)}</span></td>
+      <td>${esc(r.executor || "—")}<div class="mini">${esc([r.recipient, r.phone ? "+" + r.phone : "", r.bank].filter(Boolean).join(" · "))}</div></td>
+      <td class="mini">${esc(r.about)}</td><td>${stx}</td></tr>`;
+  }).join("") : '<tr><td colspan="7">Нет строк по выбранному фильтру.</td></tr>';
+}
+async function load() {
+  const r = await fetch(BASE + "/payments/outgoing/api/rows", {credentials: "same-origin"}); const d = await r.json();
+  ROWS = d.rows || [];
+  const men = [...new Set(ROWS.map(r => r.manager))].sort(); $("#fman").innerHTML = '<option value="">все</option>' + men.map(m => `<option>${esc(m)}</option>`).join("");
+  draw();
+}
+["fst", "fkind", "fman"].forEach(i => $("#" + i).onchange = draw); $("#fq").oninput = draw;
+load();
+</script>
+</body></html>

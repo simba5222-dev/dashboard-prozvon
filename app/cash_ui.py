@@ -118,6 +118,54 @@ def cash_page(request: Request):
     return TEMPLATES.TemplateResponse("cash_bind.html", {"request": request, "base": base, "mode": _mode(request.app.state.settings)})
 
 
+OUT_OVERDUE_DAYS = 14        # залог исполнителю отправлен, а возврата нет дольше этого срока — подсвечиваем
+
+
+def _out_rows(conn) -> list[dict]:
+    """Просьбы менеджеров выплатить залог/оплату исполнителю (группа «ЗАЛОГИ 2.0»): запрошено → отправлено кассиром («✅») → залог возвращён."""
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = [dict(r) for r in conn.execute("SELECT * FROM zalogi_out ORDER BY requested_at DESC, msg_id DESC")]
+        crm = {r[0]: r[1] for r in conn.execute("SELECT name, crm_name FROM tg_senders WHERE crm_name != ''")}
+    except Exception:   # noqa: BLE001 — таблиц ещё нет (передача из Амстердама не запускалась)
+        return []
+    now = datetime.now(timezone(timedelta(hours=3)))
+    for r in rows:
+        r["manager_tg"] = r.get("manager") or ""
+        r["manager"] = crm.get(r["manager_tg"], r["manager_tg"])
+        if r.get("returned_at"):
+            r["state"] = "returned"
+        elif not r.get("confirmed_at"):
+            r["state"] = "requested"
+        else:
+            r["state"] = "sent"
+        r["days"] = None
+        r["overdue"] = False
+        if r["kind"].startswith("Залог") and r["state"] == "sent":
+            try:
+                r["days"] = (now - datetime.fromisoformat(r["confirmed_at"])).days
+                r["overdue"] = r["days"] > OUT_OVERDUE_DAYS
+            except (TypeError, ValueError):
+                pass
+        r["link"] = f"https://t.me/c/1356949772/{r['msg_id']}"
+        r.pop("text", None)
+    return rows
+
+
+@router.get("/payments/outgoing", response_class=HTMLResponse)
+def outgoing_page(request: Request):
+    """Страница «Исходящие»: залоги и оплаты исполнителям, которые менеджеры просят выплатить через кассу."""
+    base = request.headers.get("x-forwarded-prefix", "").rstrip("/")
+    return TEMPLATES.TemplateResponse("cash_out.html", {"request": request, "base": base, "overdue_days": OUT_OVERDUE_DAYS})
+
+
+@router.get("/payments/outgoing/api/rows")
+def api_out(request: Request):
+    return {"rows": _out_rows(_db(request.app.state.settings)), "overdue_days": OUT_OVERDUE_DAYS}
+
+
 @router.get("/payments/cash/bind")
 def old_bind_tab(request: Request):
     base = request.headers.get("x-forwarded-prefix", "").rstrip("/")

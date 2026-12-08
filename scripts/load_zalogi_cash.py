@@ -81,6 +81,47 @@ async def fetch(since: datetime) -> tuple[list[dict], dict]:
     return out, senders
 
 
+OUT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS zalogi_out (
+  msg_id INTEGER PRIMARY KEY, requested_at TEXT, manager TEXT, kind TEXT, amount REAL, executor TEXT, phone TEXT, bank TEXT, recipient TEXT,
+  about TEXT, text TEXT, confirmed_at TEXT, returned_msg_id INTEGER, returned_at TEXT, returned_amount REAL, loaded_at TEXT
+);
+"""
+
+
+def save_outgoing(conn: sqlite3.Connection, msgs: list[dict], now: str) -> int:
+    """Просьбы менеджеров выплатить залог/оплату исполнителю, подтверждение кассира («✅») и возвраты залога по ссылке на просьбу."""
+    sys.path.insert(0, str(ROOT))
+    from app.cash_out import is_confirm, parse_request, ref_msg_id
+    conn.executescript(OUT_SCHEMA)
+    confirm = {}
+    for m in msgs:
+        if m["reply_to"] and m["from"].lower().startswith(CASHIER) and is_confirm(m["text"]):
+            confirm.setdefault(m["reply_to"], m["date"])
+    n = 0
+    for m in msgs:
+        if m["from"].lower().startswith(CASHIER):
+            continue
+        r = parse_request(m["text"])
+        if not r:
+            continue
+        conn.execute(
+            """INSERT INTO zalogi_out (msg_id, requested_at, manager, kind, amount, executor, phone, bank, recipient, about, text, confirmed_at, loaded_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+               ON CONFLICT(msg_id) DO UPDATE SET kind=excluded.kind, amount=excluded.amount, executor=excluded.executor, phone=excluded.phone,
+                 bank=excluded.bank, recipient=excluded.recipient, about=excluded.about, text=excluded.text,
+                 confirmed_at=COALESCE(excluded.confirmed_at, zalogi_out.confirmed_at), loaded_at=excluded.loaded_at""",
+            (m["id"], m["date"], m["from"], r["kind"], r["amount"], r["executor"], r["phone"], r["bank"], r["recipient"], r["about"], m["text"],
+             confirm.get(m["id"]), now))
+        n += 1
+    # возвраты: приход с пояснением «Возврат залога <ссылка на просьбу>» (по всей накопленной таблице, а не только за последние дни)
+    for mid, at, amt, purpose in conn.execute("SELECT msg_id, received_at, amount, purpose FROM zalogi_cash WHERE purpose LIKE '%t.me/c/%'").fetchall():
+        ref = ref_msg_id(purpose)
+        if ref and re.match(r"\s*возврат", purpose, re.I):
+            conn.execute("UPDATE zalogi_out SET returned_msg_id=?, returned_at=?, returned_amount=? WHERE msg_id=?", (mid, at, amt, ref))
+    return n
+
+
 def save_senders(conn: sqlite3.Connection, senders: dict) -> None:
     """Имя в телефонной книге → телефон → имя менеджера в CRM (`app.cash_names`); страница «Наличные» показывает имя из CRM."""
     sys.path.insert(0, str(ROOT))
@@ -122,8 +163,9 @@ def main() -> int:
     conn.executescript(SCHEMA)
     conn.executemany("INSERT OR REPLACE INTO zalogi_cash VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
     save_senders(conn, senders)
+    n_out = save_outgoing(conn, msgs, now)
     conn.commit()
-    print(f"прочитано сообщений {len(msgs)}, приходов {len(rows)} на {sum(r[2] for r in rows):,.0f} ₽; без пояснения менеджера {sum(1 for r in rows if not r[7])}".replace(",", " "))
+    print(f"прочитано сообщений {len(msgs)}, приходов {len(rows)} на {sum(r[2] for r in rows):,.0f} ₽; без пояснения менеджера {sum(1 for r in rows if not r[7])}; просьб выплатить {n_out}".replace(",", " "))
     if a.show:
         for r in rows:
             print(r[1][:16].replace("T", " "), f"{r[2]:>9,.0f}".replace(",", " "), "|", r[4], "|", r[7] or "— нет пояснения —", "|", r[10], "|", r[9][:70])

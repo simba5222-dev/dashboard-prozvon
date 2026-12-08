@@ -25,7 +25,8 @@ def main() -> int:
     conn = sqlite3.connect(f"file:{ROOT / 'data' / 'dashboard.db'}?mode=ro", uri=True, timeout=30)
     conn.row_factory = sqlite3.Row
     data = {"zalogi_cash": [dict(r) for r in conn.execute("SELECT * FROM zalogi_cash WHERE substr(received_at,1,10) >= ?", (a.since,))],
-            "tg_senders": [dict(r) for r in conn.execute("SELECT * FROM tg_senders")]}
+            "tg_senders": [dict(r) for r in conn.execute("SELECT * FROM tg_senders")],
+            "zalogi_out": [dict(r) for r in conn.execute("SELECT * FROM zalogi_out")]}
     r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "office",
                         "cd /home/user/finance && .venv/bin/python scripts/import_cash.py"],
                        input=json.dumps(data, ensure_ascii=False), capture_output=True, text=True, timeout=120)

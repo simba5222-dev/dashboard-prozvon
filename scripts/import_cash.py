@@ -19,6 +19,12 @@ def main() -> int:
       way TEXT, cashier TEXT, text TEXT, manager TEXT, replied_at TEXT, purpose TEXT, op_type TEXT,
       customer TEXT, executor TEXT, pay_way TEXT, loaded_at TEXT)""")
     conn.execute("CREATE TABLE IF NOT EXISTS tg_senders (name TEXT PRIMARY KEY, user_id INTEGER, phone TEXT, crm_name TEXT, seen_at TEXT)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS zalogi_out (
+      msg_id INTEGER PRIMARY KEY, requested_at TEXT, manager TEXT, kind TEXT, amount REAL, executor TEXT, phone TEXT, bank TEXT, recipient TEXT,
+      about TEXT, text TEXT, confirmed_at TEXT, returned_msg_id INTEGER, returned_at TEXT, returned_amount REAL, loaded_at TEXT)""")
+    ocols = ["msg_id", "requested_at", "manager", "kind", "amount", "executor", "phone", "bank", "recipient", "about", "text", "confirmed_at", "returned_msg_id", "returned_at", "returned_amount", "loaded_at"]
+    for r in data.get("zalogi_out", []):
+        conn.execute(f"INSERT OR REPLACE INTO zalogi_out ({','.join(ocols)}) VALUES ({','.join('?' * len(ocols))})", [r.get(c) for c in ocols])
     cols = ["msg_id", "received_at", "amount", "kind", "way", "cashier", "text", "manager", "replied_at", "purpose", "op_type", "customer", "executor", "pay_way", "loaded_at"]
     n = 0
     for r in data.get("zalogi_cash", []):
@@ -28,7 +34,7 @@ def main() -> int:
         conn.execute("INSERT OR REPLACE INTO tg_senders (name, user_id, phone, crm_name, seen_at) VALUES (?,?,?,?,?)",
                      (s["name"], s.get("user_id"), s.get("phone"), s.get("crm_name") or "", s.get("seen_at")))
     conn.commit()
-    print(f"на офис принято: приходов {n}, отправителей {len(data.get('tg_senders', []))}")
+    print(f"на офис принято: приходов {n}, отправителей {len(data.get('tg_senders', []))}, просьб выплатить {len(data.get('zalogi_out', []))}")
     return 0
 
 
