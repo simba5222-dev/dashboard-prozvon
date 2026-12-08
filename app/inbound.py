@@ -75,7 +75,8 @@ def sales_number(conn: sqlite3.Connection, number: str) -> bool:
     if not digits_only:
         return False
     row = conn.execute(
-        "SELECT 1 FROM managers WHERE dept = 'продажи' AND phone = ? LIMIT 1", (digits_only,)
+        "SELECT 1 FROM managers WHERE dept IN ('продажи', 'ключевые_клиенты') "
+        "AND phone = ? LIMIT 1", (digits_only,)
     ).fetchone()
     return row is not None
 
@@ -96,6 +97,9 @@ def group_number(conn: sqlite3.Connection, number: str) -> bool:
     return row is not None
 
 
+FALLBACK_RESPONSIBLE = "356"  # Гришанов Никита — запасной ответственный
+
+
 def answered_by(conn: sqlite3.Connection, call: dict[str, Any]) -> sqlite3.Row | None:
     """Кто взял трубку — чтобы поставить его соисполнителем заявки.
 
@@ -109,7 +113,8 @@ def answered_by(conn: sqlite3.Connection, call: dict[str, Any]) -> sqlite3.Row |
     """
     number = digits(call.get("diversion")) or digits(call.get("telnum"))
     owners = conn.execute(
-        "SELECT * FROM managers WHERE dept = 'продажи' AND phone = ?", (number,)
+        "SELECT * FROM managers WHERE dept IN ('продажи', 'ключевые_клиенты') "
+        "AND phone = ?", (number,)
     ).fetchall()
     if len(owners) == 1:
         return owners[0]
@@ -608,16 +613,13 @@ def create_lead(conn: sqlite3.Connection, settings: Settings, call: dict[str, An
         return {"uid": uid, "request": True, "order": target, "enriched": True,
                 "manager": manager["display_name"] if manager else "—"}
 
-    # Решение владельца 09.12.2026: заявки заводим ТОЛЬКО на действующих менеджеров, не на тестовый аккаунт. Не опознали менеджера (или он
-    # уволен/демо) — заявку не создаём, звонок остаётся в разборе с пометкой, владелец видит его в отчёте.
-    if manager is None or not manager["synergy_user"] or not manager["active"] or manager["is_demo"]:
-        who = manager["display_name"] if manager is not None else "не опознан"
-        logger.warning("звонок %s: заявка не создана — нет действующего менеджера (%s)", uid, who)
-        return {"uid": uid, "request": True, "order": None, "skipped": f"нет действующего менеджера ({who})",
-                "manager": manager["display_name"] if manager else "—"}
+    # Решение владельца 09.12.2026: заявки — только на действующих менеджеров, не на тестовый аккаунт.
+    # Менеджер не опознан или неактивен — ответственным ставим Гришанова (synergy 356).
+    ok = manager is not None and manager["synergy_user"] and manager["active"] and not manager["is_demo"]
+    responsible = str(manager["synergy_user"]) if ok else FALLBACK_RESPONSIBLE
     order_id = writer.create_order(
         contact_id=contact["id"], name=settings.crm_lead_order_name, stage_id=stage_id,
-        responsible_id=str(manager["synergy_user"]),
+        responsible_id=responsible,
         customs=customs, comment=comment,
     )
     if order_id:

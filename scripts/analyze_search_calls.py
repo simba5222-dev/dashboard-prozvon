@@ -117,7 +117,6 @@ def main() -> int:
                  LEFT JOIN transcripts t ON t.call_uid = k.uid
                  LEFT JOIN search_checks c ON c.call_uid = k.uid
                 WHERE k.local_date BETWEEN ? AND ?
-                  AND k.direction = 'out'
                   AND k.duration_sec >= ?
                   AND k.vats_login IN (SELECT vats_login FROM managers
                                         WHERE dept = ? AND active = 1)

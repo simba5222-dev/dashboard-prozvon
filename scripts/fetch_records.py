@@ -124,7 +124,7 @@ def main() -> int:
         # У поиска техники нет своего признака у звонка: отдел определяется
         # по сотруднику. Отбор по `dept` — единственный способ не утащить
         # заодно полтысячи звонков продаж.
-        where.append("direction = 'out'")
+        # Входящие поиска (поставщики перезванивают) разбираем так же, как исходящие.
         where.append("vats_login IN (SELECT vats_login FROM managers "
                      "WHERE dept = ? AND active = 1)")
         params.append(settings.search_dept)

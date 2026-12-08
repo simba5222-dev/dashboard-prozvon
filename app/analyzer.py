@@ -103,6 +103,7 @@ def log_usage(response: Any, *, kind: str, model: str, data_dir: str | None = No
 # Anthropic они отдельные для каждой модели и меняются.
 PRICES_CLAUDE: dict[str, tuple[float, float]] = {
     "claude-sonnet-5-5": (3.00, 15.00),
+    "claude-haiku-5-5": (0.10, 0.50),  # до 100K токенов в запросе
 }
 
 USAGE_LOG_CLAUDE = "anthropic_usage.jsonl"
