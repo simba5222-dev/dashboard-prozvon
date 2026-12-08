@@ -24,7 +24,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.payments_ui import _shadow
 from app.payments_ui import (FIELD_DEAL_SUM, FIELD_PAID, FIELD_RATE, TEMPLATES, _cached, _client, _company_deals, _create_payment, _db, _deal_view, _delete, _now, _num, _one,
-                             _queue_tail, _run, _sel, _UserError, deal_payments)
+                             _queue_tail, promote_new_deals, _run, _sel, _UserError, deal_payments)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -398,6 +398,7 @@ async def api_bind(request: Request, oid: int):
                      (deal["id"], str(deal.get("number") or ""), deal["name"], deal.get("client") or "", _now(), (body.get("user") or "не указано")[:60],
                       json.dumps({"effect": plan["effect"]}, ensure_ascii=False), json.dumps(ids), forced or None, oid))
         conn.commit()
+        promote_new_deals(_client(s), conn, s, [deal["id"]], "привязка наличных", (body.get("user") or "")[:60])
         try:
             _queue_tail(conn, s, "", [deal["id"]], [])    # пересчёт «Суммы платежей» сделки в фоне
         except Exception:   # noqa: BLE001 — платёж уже создан; сумму досчитает таймер dashboard-deal-payments

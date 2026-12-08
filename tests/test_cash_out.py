@@ -51,3 +51,19 @@ def test_cz_seed_and_lists(tmp_path):
     c.execute("UPDATE cz_companies SET active = 0")
     assert cz_ui.cz_inns(c) == set()          # убранные не считаются, повторного переноса из файла нет
     assert cz_ui._fields({"inn": "78 14406725", "name": "Б", "spb": "20"})["spb"] == 0.2
+
+
+def test_promote_new_deals():
+    import sqlite3
+    from types import SimpleNamespace as N
+    from app.payments_ui import promote_new_deals
+
+    class Cl:
+        def __init__(self): self.stage = {"1": "119", "2": "15770", "3": "6523"}; self.patched = []
+        def get(self, path, **kw): return {"data": {"relationships": {"stage": {"data": {"id": self.stage[path.split("/")[1]]}}}}}
+        def patch(self, path, body): self.patched.append((path, body["data"]["relationships"]["stage"]["data"]["id"]))
+    cl, c = Cl(), sqlite3.connect(":memory:")
+    assert promote_new_deals(cl, c, N(pay_new_to_work=True), ["1", "2", "3", "1"], "т") == ["1"]
+    assert cl.patched == [("deals/1", "15770")]
+    cl.patched.clear()
+    assert promote_new_deals(cl, c, N(pay_new_to_work=False), ["1"], "т") == [] and not cl.patched

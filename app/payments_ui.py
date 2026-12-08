@@ -1110,6 +1110,32 @@ def _touch_invoice(cl: SynergyClient, iid: str) -> None:
         logger.exception("пересчёт счёта %s", iid)
 
 
+STAGE_NEW_ID, STAGE_WORK_ID = "119", "15770"      # «Новый» → «Работаем»
+
+
+def promote_new_deals(cl, conn, settings, deal_ids, source: str, user: str = "") -> list[str]:
+    """Платёж лёг на сделку, а она на этапе «Новый» — переводим на «Работаем» (решение владельца 08.12.2026, выключатель DASH_PAY_NEW_TO_WORK).
+    Идемпотентно: этап читаем перед записью, переводим только из «Новый». Сбой не должен ломать разноску — платёж уже проведён, поэтому только журнал."""
+    if not getattr(settings, "pay_new_to_work", True):
+        return []
+    conn.execute("CREATE TABLE IF NOT EXISTS pay_stage_moves (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, deal_id TEXT, source TEXT, user TEXT, ok INTEGER, note TEXT)")
+    moved = []
+    for did in dict.fromkeys(str(d) for d in deal_ids if d):
+        try:
+            cur = cl.get(f"deals/{did}", include="stage")["data"]
+            if str((((cur.get("relationships") or {}).get("stage") or {}).get("data") or {}).get("id") or "") != STAGE_NEW_ID:
+                continue
+            cl.patch(f"deals/{did}", {"data": {"type": "deals", "id": did, "relationships": {"stage": {"data": {"type": "deal-stages", "id": STAGE_WORK_ID}}}}})
+            conn.execute("INSERT INTO pay_stage_moves (ts, deal_id, source, user, ok, note) VALUES (?,?,?,?,1,?)", (_now(), did, source, user, "Новый → Работаем"))
+            moved.append(did)
+            logger.info("сделка %s: после платежа «Новый» → «Работаем» (%s)", did, source)
+        except Exception as exc:   # noqa: BLE001
+            logger.exception("не удалось перевести сделку %s из «Новый» в «Работаем»", did)
+            conn.execute("INSERT INTO pay_stage_moves (ts, deal_id, source, user, ok, note) VALUES (?,?,?,?,0,?)", (_now(), did, source, user, str(exc)[:300]))
+    conn.commit()
+    return moved
+
+
 def _allocate(settings: Settings, pid: str, body: dict) -> dict:
     conn = _db(settings)
     with _Busy(conn, pid):
@@ -1215,6 +1241,7 @@ def _allocate_locked(settings: Settings, conn, pid: str, body: dict) -> dict:
             conn.execute("UPDATE pay_allocations SET inv_deal_set=1 WHERE grp=? AND invoice_id=? AND action='part'", (grp, p["invoice_id"]))
     conn.execute("DELETE FROM pay_flags WHERE payment_id=?", (pid,))
     conn.commit()
+    promote_new_deals(cl, conn, settings, [p["deal_id"] for p in parts], "разноска платежа", user)
     if getattr(settings, "pay_post_async", False):
         # Главное сделано: платёж проведён и привязан. Пересчёт сумм сделок и счетов (каждая запись в Synergy занимает секунды из-за
         # его сценариев) уходит в фон: помощник сразу берёт следующий платёж. Очередь лежит в базе — перезапуск её не теряет.

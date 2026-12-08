@@ -223,6 +223,7 @@ class Settings(BaseSettings):
     period_status: bool = Field(default=False, description="Ставить статусы сделок: «ДОЛГ !!!», «Оплачено» при закрытии периода, «Счет выставлен» при привязке счёта.")
     period_notify_manager: bool = Field(default=True, description="Присылать итог закрытия периода ответственному менеджеру в личку MAX (если подключил бота).")
     period_return_stage: str = Field(default="15770", description="Этап, на который возвращается сделка, если рапорта нет или помощник сообщил, что рапорт не тот (по умолчанию «Работаем»).")
+    pay_new_to_work: bool = Field(default=True, description="После разноски платежа (и привязки наличных) сделку на этапе «Новый» переводить на «Работаем» (решение владельца 08.12.2026).")
     period_unlock_field: str = Field(default="", description="Поле сделки (например custom-12345), которым в CRM включается «запрет редактирования»: перед возвратом этапа в него пишется period_unlock_value. Пусто — снимать нечем.")
     period_unlock_value: str = Field(default="", description="Что записать в period_unlock_field, чтобы снять запрет (пусто — очистить поле).")
     payment_auto: str = Field(default="off", description="Автопривязка платежа к сделкам по номеру счёта в назначении: off — выключена, show — только план владельцу в MAX, ничего не пишет, on — разносит сама.")
