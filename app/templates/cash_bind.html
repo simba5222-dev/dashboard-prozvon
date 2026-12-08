@@ -194,15 +194,15 @@ async function loadDeps() {
   const box = $("#deps");
   try {
     const d = await jget(BASE + "/payments/outgoing/api/rows");
-    const dep = (d.rows || []).filter(r => r.kind.startsWith("Залог") && r.state === "sent").sort((a, b) => (a.confirmed_at || "").localeCompare(b.confirmed_at || ""));
-    const wait = (d.rows || []).filter(r => r.kind.startsWith("Залог") && r.state === "requested");
+    const dep = (d.rows || []).filter(r => r.kind.startsWith("Залог") && (r.state === "sent" || r.state === "requested")).sort((a, b) => (a.confirmed_at || a.requested_at || "").localeCompare(b.confirmed_at || b.requested_at || ""));
+    const wait = [];
     const sum = dep.reduce((t, r) => t + (r.amount || 0), 0);
     const dmy = s => { const x = (s || "").slice(0, 16); return x ? x.slice(8, 10) + "." + x.slice(5, 7) + "." + x.slice(2, 4) + " " + x.slice(11) : ""; };
     if (!dep.length && !wait.length) { box.innerHTML = '<div class="help" style="margin:0">Не вернувшихся залогов исполнителям нет.</div>'; return; }
     box.innerHTML = `<h3 style="margin:0 0 6px;font-size:16px">Не вернувшиеся залоги исполнителям: ${dep.length} на ${rub(sum)}</h3>
-      <div class="mini" style="margin:0 0 8px">Залог закрывается сам, когда менеджер пишет в группе «Возврат залога» со ссылкой на просьбу (или без ссылки, если сумма и менеджер совпали ровно с одним залогом). Подробнее и история — во вкладке «Исходящие».${wait.length ? ` Ещё ${wait.length} просьб на залог, где касса не подтвердила отправку.` : ""}</div>
+      <div class="mini" style="margin:0 0 8px">Залог закрывается сам, когда менеджер пишет в группе «Возврат залога» со ссылкой на просьбу (или без ссылки, если сумма и менеджер совпали ровно с одним залогом). Подробнее и история — во вкладке «Исходящие».${wait.length ? `` : ""}</div>
       ${dep.length ? `<table class="c"><thead><tr><th>Дата перевода</th><th>Сумма</th><th>Менеджер</th><th>Кому переводили</th><th>Работа</th><th>Прошло</th></tr></thead><tbody>` + dep.map(r =>
-        `<tr${r.overdue ? ' style="background:#fff4f2"' : ""}><td style="white-space:nowrap">${esc(dmy(r.confirmed_at))}<div><a class="mini" href="${esc(r.link)}" target="_blank" rel="noopener">просьба в группе</a></div></td>
+        `<tr${r.overdue ? ' style="background:#fff4f2"' : ""}><td style="white-space:nowrap">${esc(dmy(r.confirmed_at || r.requested_at))}${r.confirmed_at ? "" : ' <span class="mini">(касса не подтвердила)</span>'}<div><a class="mini" href="${esc(r.link)}" target="_blank" rel="noopener">просьба в группе</a></div></td>
         <td class="amt">${r.amount ? rub(r.amount) : "—"}</td><td><span title="${esc(r.manager_tg)}">${esc(r.manager)}</span></td>
         <td>${esc(r.executor || "—")}<div class="mini">${esc([r.recipient, r.phone ? "+" + r.phone : "", r.bank].filter(Boolean).join(" · "))}</div></td>
         <td class="mini">${esc(r.about)}</td><td>${r.days != null ? r.days + " дн." : ""}${r.overdue ? ' <span class="tag k-Не">просрочен</span>' : ""}</td></tr>`).join("") + "</tbody></table>" : ""}`;
