@@ -35,12 +35,18 @@ CREATE TABLE IF NOT EXISTS zalogi_cash (
   customer TEXT, executor TEXT, pay_way TEXT, loaded_at TEXT
 );
 """
-RECEIPT = re.compile(r"^\s*(приход|получил\w*\s+налич\w*|поступил\w*)\D{0,12}?(\d[\d\s]*)\s*(?:р|₽|руб)?\.?\s*$", re.I)
+RECEIPT2 = re.compile(r"^\s*(\d{1,3}(?:[  ]\d{3})+|\d+)\s*(?:р\b\.?|₽|руб\w*)?\s+приход\b[^\n?]*(?:\n.*)?$", re.I | re.S)      # «11 000 приход» — сумма первой
+RECEIPT = re.compile(r"^\s*(приход|получил\w*|поступил\w*)\b[^\d\n?]{0,25}?(\d{1,3}(?:[  ]\d{3})+|\d+)\s*(?:р\b\.?|₽|руб\w*)?(?P<tail>[^\n]*)(?:\n.*)?$", re.I | re.S)
 
 
 def amount_of(s: str) -> float | None:
     m = RECEIPT.match(s or "")
-    if not m or "?" in s:
+    if not m and RECEIPT2.match(s or ""):
+        class _M:   # приход вида «11 000 приход»: сумма в первой группе
+            def group(self, i): return RECEIPT2.match(s).group(1)
+        m = _M()
+    first = (s or "").split("\n")[0]
+    if not m or "?" in first or re.search(r"\bот\s+\d{1,2}\.\d{1,2}", first):    # вопрос «чей приход?» и пересказ старого прихода («Приход 39 200 от 25.09») — не новый приход
         return None
     n = re.sub(r"\s", "", m.group(2))
     return float(n) if n.isdigit() and 100 <= float(n) <= 50_000_000 else None
@@ -48,9 +54,10 @@ def amount_of(s: str) -> float | None:
 
 def parse_purpose(text: str) -> dict:
     t = re.sub(r"\s+", " ", text or "").strip()
-    low = t.lower()
-    op = ("Возврат залога" if low.startswith("возврат") else "Залог" if low.startswith("залог") else "Оплата" if low.startswith("оплата")
-          else "Дельта" if low.startswith("дельт") else "")
+    low = re.sub(r"^https?://\S+\s*", "", t.lower())            # ссылка на просьбу может стоять перед словами «Возврат залога»
+    op = ("Возврат залога" if re.search(r"возврат", low[:120]) else "Залог" if re.match(r"\W*залог", low)
+          else "Дельта" if "дельт" in low[:30]
+          else "Оплата" if re.match(r"\W*(?:\d+\w*\s+)?(?:часть\s+|приход\s+)?(?:оплат|доплат|предоплат|работ)", low) else "")
     cust = re.search(r"(?:зак(?:азчик)?\.?)\s*[:\-]?\s*(.+?)(?=\s*\|?\s*(?:исп(?:олнитель)?\.?\b)|$)", t, re.I)
     exe = re.search(r"(?:исп(?:олнитель)?\.?)\s*[:\-]?\s*(.+)$", t, re.I)
     way = "безнал" if re.search(r"платим в б/?н|\(бн|б/н|бн с ндс", low) else ""
@@ -98,10 +105,10 @@ def save_outgoing(conn: sqlite3.Connection, msgs: list[dict], now: str) -> int:
         conn.execute("ALTER TABLE zalogi_out ADD COLUMN returned_how TEXT")
     except sqlite3.OperationalError:     # колонка уже есть
         pass
-    confirm = {}
+    confirm = {}      # номер просьбы → (кто, когда подтвердил): «✅» от кассира; летом подтверждал другой человек, поэтому смотрим на любого, кроме автора просьбы
     for m in msgs:
-        if m["reply_to"] and m["from"].lower().startswith(CASHIER) and is_confirm(m["text"]):
-            confirm.setdefault(m["reply_to"], m["date"])
+        if m["reply_to"] and is_confirm(m["text"]):
+            confirm.setdefault(m["reply_to"], (m["from"], m["date"]))
     n = 0
     for m in msgs:
         if m["from"].lower().startswith(CASHIER):
@@ -116,13 +123,19 @@ def save_outgoing(conn: sqlite3.Connection, msgs: list[dict], now: str) -> int:
                  bank=excluded.bank, recipient=excluded.recipient, about=excluded.about, text=excluded.text,
                  confirmed_at=COALESCE(excluded.confirmed_at, zalogi_out.confirmed_at), loaded_at=excluded.loaded_at""",
             (m["id"], m["date"], m["from"], r["kind"], r["amount"], r["executor"], r["phone"], r["bank"], r["recipient"], r["about"], m["text"],
-             confirm.get(m["id"]), now))
+             (confirm.get(m["id"]) or ("", None))[1] if (confirm.get(m["id"]) or ("",))[0] != m["from"] else None, now))
         n += 1
     # возвраты: приход с пояснением «Возврат залога <ссылка на просьбу>» (по всей накопленной таблице, а не только за последние дни)
     for mid, at, amt, purpose in conn.execute("SELECT msg_id, received_at, amount, purpose FROM zalogi_cash WHERE purpose LIKE '%t.me/c/%'").fetchall():
         ref = ref_msg_id(purpose)
         if ref and re.match(r"\s*возврат", purpose, re.I):
             conn.execute("UPDATE zalogi_out SET returned_msg_id=?, returned_at=?, returned_amount=?, returned_how='по ссылке' WHERE msg_id=?", (mid, at, amt, ref))
+    # возвраты со ссылкой прямо в сообщениях менеджеров (летом приходы кассир не писал — в таблице приходов их нет)
+    for m in msgs:
+        if re.search(r"возврат", m["text"] or "", re.I) and not (m["from"] or "").lower().startswith(CASHIER):
+            for ref in {int(x) for x in re.findall(r"t\.me/c/\d+/(\d+)", m["text"])}:
+                conn.execute("UPDATE zalogi_out SET returned_msg_id=?, returned_at=?, returned_how='по ссылке (сообщение менеджера)' WHERE msg_id=? AND returned_at IS NULL",
+                             (m["id"], m["date"], ref))
     # возврат без ссылки («Возврат залога за 2 смены …»): закрываем залог, только если он ровно один — та же сумма, тот же менеджер, отправлен раньше
     used = {r[0] for r in conn.execute("SELECT returned_msg_id FROM zalogi_out WHERE returned_msg_id IS NOT NULL")}
     for mid, at, amt, mgr in conn.execute("SELECT msg_id, received_at, amount, manager FROM zalogi_cash WHERE op_type = 'Возврат залога' AND purpose NOT LIKE '%t.me/c/%' ORDER BY received_at").fetchall():
@@ -185,4 +198,5 @@ def main() -> int:
     return 0
 
 
-sys.exit(main())
+if __name__ == "__main__":
+    sys.exit(main())
