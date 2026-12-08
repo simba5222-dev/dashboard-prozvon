@@ -1,0 +1,13 @@
+[Unit]
+Description=Дашборд: поток 5 — просев исходящих звонков менеджеров (не попросил ли клиент технику)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=claude
+Group=claude
+UMask=0002
+WorkingDirectory=/home/claude/dashboard
+# Режим — DASH_OUTBOUND_MODE: off | show (по умолчанию, CRM не пишется) | live.
+ExecStart=/home/claude/dashboard/.venv/bin/python scripts/outbound_screen.py --days 2
+TimeoutStartSec=30min

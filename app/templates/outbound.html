@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Заявки из исходящих — дашборд{% endblock %}
+{% block content %}
+{% set q = base ~ '/outbound?days=' ~ days %}
+<div class="pagehead">
+  <div class="t">
+    <h1>Заявки из исходящих звонков</h1>
+    <p class="crumbs">Поток 5: менеджер звонит клиенту, и в разговоре выясняется, что нужна техника.
+      Отделы: {{ depts }} · режим:
+      <b>{% if mode == 'live' %}заявки заводятся в CRM{% elif mode == 'show' %}только показ, в CRM ничего не пишется{% else %}выключен{% endif %}</b></p>
+  </div>
+  <span class="seg">
+    {% for d in (1, 3, 7, 30) %}<a class="{{ 'on' if days == d }}" href="{{ base }}/outbound?days={{ d }}&kind={{ kind }}">{{ d }} дн.</a>{% endfor %}
+  </span>
+</div>
+
+<div class="kpis">
+  <div class="kpi"><div class="n">{{ total }}</div><div class="l">исходящих просеяно</div></div>
+  <a class="kpi kpilink" href="{{ q }}&kind=requests"><div class="n {{ 'good' if found }}">{{ found }}</div><div class="l">клиент попросил технику</div></a>
+  <a class="kpi kpilink" href="{{ q }}&kind=existing"><div class="n dim">{{ existing }}</div><div class="l">продолжение прежней заявки</div></a>
+  <div class="kpi"><div class="n">{{ created }}</div><div class="l">заявок заведено в CRM</div></div>
+</div>
+
+<div class="panel">
+  <div class="panel-head"><h2>{% if kind == 'requests' %}Найденные просьбы{% elif kind == 'existing' %}Продолжения заявок{% else %}Все просеянные{% endif %}</h2>
+    <span class="seg">
+      <a class="{{ 'on' if kind == 'requests' }}" href="{{ q }}&kind=requests">просьбы</a>
+      <a class="{{ 'on' if kind == 'existing' }}" href="{{ q }}&kind=existing">продолжения</a>
+      <a class="{{ 'on' if kind == 'all' }}" href="{{ q }}&kind=all">все</a>
+    </span></div>
+  <div class="panel-body scroll">
+    {% if not rows %}
+    <div class="empty"><b>Пока ничего нет</b>Звонки просеиваются раз в 15 минут; берутся только те, у которых уже есть расшифровка.</div>
+    {% else %}
+    <table class="cmp">
+      <tr><th>Когда</th><th>Менеджер → клиент</th><th>Что просит</th><th>Цитата клиента</th><th class="num">Увер.</th><th>Итог</th></tr>
+      {% for r in rows %}
+      <tr>
+        <td class="mono" style="white-space:nowrap">{{ (r.started_at or '')[:16]|replace('T',' ') }}<div class="dim">{{ r.duration_sec }} с</div></td>
+        <td>{{ r.display_name or '—' }}<div class="dim">{{ r.client_phone }}</div></td>
+        <td><b>{{ r.verdict.equipment or '—' }}</b><div>{{ r.verdict.request or '' }}</div></td>
+        <td class="dim" style="max-width:340px">{% if r.verdict.quote %}«{{ r.verdict.quote }}»{% endif %}</td>
+        <td class="num">{{ r.confidence }}</td>
+        <td>{% if r.created_order_id %}<span class="pill ok">заявка {{ r.created_order_id }}</span>
+            {% elif r.is_request %}<span class="pill warn">заявка бы создана</span>
+            {% elif r.about_existing %}<span class="pill demo">продолжение</span>
+            {% else %}<span class="pill">не заявка</span>{% endif %}
+          {% if r.note %}<div class="dim" style="font-size:12px">{{ r.note }}</div>{% endif %}
+          <div><a href="{{ base }}/call/{{ r.uid }}" style="font-size:12px">звонок →</a></div></td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -1220,6 +1220,49 @@ async def record_file(request: Request, uid: str) -> Any:
     return FileResponse(path, media_type="audio/mpeg")
 
 
+
+@app.get("/outbound", response_class=HTMLResponse)
+async def outbound_page(request: Request, days: int = 7, kind: str = "requests") -> Any:
+    """Поток 5: заявки из исходящих звонков менеджеров (09.12.2026)."""
+    from app import outbound as outbound_mod
+    settings: Settings = request.app.state.settings
+    conn = request.app.state.db
+    ctx = _base_context(request)
+    if ctx["manager_view"]:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404)
+    days = max(1, min(int(days), 60))
+    since = (date.today() - timedelta(days=days - 1)).isoformat()
+    exists = conn.execute("SELECT 1 FROM sqlite_master WHERE name='out_screens'").fetchone()
+    rows = []
+    if exists:
+        where = "k.local_date >= ?"
+        if kind == "requests":
+            where += " AND s.is_request = 1"
+        elif kind == "existing":
+            where += " AND s.about_existing = 1"
+        for r in conn.execute(
+            f"""SELECT s.*, k.started_at, k.client_phone, k.duration_sec, k.uid,
+                       m.display_name
+                  FROM out_screens s JOIN calls k ON k.uid = s.call_uid
+                  LEFT JOIN managers m ON m.vats_login = k.vats_login
+                 WHERE {where} ORDER BY k.started_at DESC LIMIT 300""", (since,)):
+            item = dict(r)
+            item["verdict"] = json.loads(r["verdict_json"] or "{}")
+            rows.append(item)
+        total = conn.execute(
+            "SELECT count(*), sum(is_request), sum(about_existing), sum(created_order_id IS NOT NULL) "
+            "FROM out_screens s JOIN calls k ON k.uid = s.call_uid WHERE k.local_date >= ?",
+            (since,)).fetchone()
+    else:
+        total = (0, 0, 0, 0)
+    ctx.update({"rows": rows, "days": days, "kind": kind, "mode": settings.outbound_mode,
+                "depts": settings.outbound_depts,
+                "total": total[0] or 0, "found": total[1] or 0,
+                "existing": total[2] or 0, "created": total[3] or 0})
+    return TEMPLATES.TemplateResponse("outbound.html", ctx)
+
+
 # «Мои» менеджеры владельца: Ткачевин и Кудрин (прозвон), Никитин (поиск).
 MY_MANAGERS = ("ткачевин", "кудрин", "никитин")
 

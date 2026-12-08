@@ -392,6 +392,9 @@ def lead_block_reason(active: list[dict[str, str]], equipment: str = "") -> str:
 
     похожие = [o for o in active if одно_семейство(equipment, o.get("equipment") or "")]
     if похожие:
+        if all(o.get("recent_closed") for o in похожие):
+            return ("продолжение недавней заявки (уже закрыта, но заведена на "
+                    f"днях): {order_names(похожие[:2])}")
         return f"у клиента открыта заявка: {order_names(похожие[:2])}"
     было = ", ".join(filter(None, (o.get("equipment") or "" for o in active[:2])))
     logger.info("заявка не блокирует: просят «%s», а в открытой «%s»", equipment, было)
@@ -557,7 +560,7 @@ def create_lead(conn: sqlite3.Connection, settings: Settings, call: dict[str, An
     stages = load_stages(client)
     after, active = contact_orders_around(
         client, contact["id"], str(call.get("start") or ""), stages,
-        fresh_days=settings.order_active_days)
+        fresh_days=settings.order_active_days, recent_days=settings.order_recent_days)
     reason = lead_block_reason(active, str(verdict.get("equipment") or ""))
     if not reason:
         mgr_login = manager["vats_login"] if manager else "неизвестно"

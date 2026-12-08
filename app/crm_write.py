@@ -615,11 +615,18 @@ def lead_summary(call: dict[str, Any], screen: dict[str, Any], analysis: dict[st
         lines.append(f"Цена клиента: {analysis['client_price']}")
     if analysis.get("our_price") is not None:
         lines.append(f"Назвали клиенту: {analysis['our_price']}")
-    lines.append(
-        f"Источник: входящий звонок {(call.get('started_at') or '')[:16].replace('T', ' ')}, "
-        f"принял {call.get('display_name') or call.get('vats_login') or 'неизвестно'}; "
-        "заявка в CRM не была заведена."
-    )
+    if screen.get("direction") == "out":
+        lines.append(
+            f"Источник: исходящий звонок {(call.get('started_at') or '')[:16].replace('T', ' ')}, "
+            f"звонил {call.get('display_name') or call.get('vats_login') or 'неизвестно'}; "
+            "заявка в CRM не была заведена."
+        )
+    else:
+        lines.append(
+            f"Источник: входящий звонок {(call.get('started_at') or '')[:16].replace('T', ' ')}, "
+            f"принял {call.get('display_name') or call.get('vats_login') or 'неизвестно'}; "
+            "заявка в CRM не была заведена."
+        )
     if analysis.get("manager_recommendations"):
         lines.append(f"Что сделать: {analysis['manager_recommendations']}")
     return "\n".join(lines)
@@ -632,9 +639,13 @@ def lead_comment(call: dict[str, Any], screen: dict[str, Any], analysis: dict[st
     кому, что просил — и увидеть цитату, по которой это решено.
     """
     when = (call.get("started_at") or "")[:16].replace("T", " ")
+    исходящий = screen.get("direction") == "out"
     lines = [
+        ("Заявка заведена разбором записи исходящего звонка — клиент попросил технику, "
+         "менеджер заявку не оформил.") if исходящий else
         "Заявка заведена разбором записи входящего звонка — менеджер её не оформил.",
-        f"Звонок: {when}, {call.get('duration_sec', 0)} с, принял "
+        f"Звонок: {when}, {call.get('duration_sec', 0)} с, "
+        f"{'звонил' if исходящий else 'принял'} "
         f"{call.get('display_name') or call.get('vats_login') or 'неизвестно'}.",
         f"Клиент: {call.get('client_phone') or ''}.",
     ]

@@ -1,0 +1,11 @@
+[Unit]
+Description=Дашборд: поток 5, просев исходящих менеджеров, раз в 15 минут
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=15min
+# Наверстать один раз, а не лавиной, если сервер был выключен.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

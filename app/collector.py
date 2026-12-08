@@ -1039,8 +1039,16 @@ def contact_orders_around(
     client: SynergyClient, contact_id: str, call_iso: str, stages: dict[str, tuple[str, str]],
     lookback_minutes: int = ORDER_LOOKBACK_MINUTES,
     fresh_days: int = ORDER_ACTIVE_DAYS,
+    recent_days: int = 0,
 ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
     """Заявки контакта: заведённые вокруг звонка и открытые на момент звонка.
+
+    `recent_days` — правило «продолжение существующей заявки» (09.12.2026):
+    заявка, заведённая за последние N дней, считается живой, даже если её уже
+    закрыли («Сделка», «Сделка провалена»). Клиент, которому только что
+    закрыли заявку, звонит по ней же — уточнить, продлить, спросить где
+    машина, — и это не новый запрос. Такие заявки помечены `recent_closed`.
+    Ноль — прежнее поведение, для остальных вызовов.
 
     Заявка в Synergy привязана к контакту, поэтому проверять надо именно по
     нему. Верхнего окна нет: менеджер мог оформить её и через два дня. Назад
@@ -1091,6 +1099,8 @@ def contact_orders_around(
             after.append(item)
             continue
         if kind in INACTIVE_STAGE_KINDS:
+            if recent_days and made >= call_time - timedelta(days=recent_days):
+                active.append({**item, "recent_closed": "1"})
             continue
         # «Когда последний раз трогали». Если Synergy не сказала — считаем по
         # дате создания: заявка, которую ни разу не правили, живой не была.
