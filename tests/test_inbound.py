@@ -55,14 +55,21 @@ def test_пустой_номер_не_наш_сценарий(conn):
     assert sales_number(conn, "—") is False
 
 
-def test_номер_чужого_отдела_не_наш_сценарий(conn):
+def test_номер_прозвона_подключён_а_поиск_нет(conn):
+    # С 09.12.2026 входящие на личные номера Ткачевина и Кудрина (прозвон)
+    # разбираются как поток 2 — решение владельца: клиенты перезванивают
+    # после обзвона, и заявки по этим звонкам терялись.
     upsert_manager(conn, vats_login="ткачевин", display_name="Ткачевин Михаил",
                    synergy_user="7", plan_calls=None, active=1,
                    dept="прозвон", is_demo=0)
     conn.execute("UPDATE managers SET phone = '9214401135' WHERE vats_login = 'ткачевин'")
-    # Прозвон звонит сам, входящие к нему сценария «потерянная заявка» не
-    # касаются: там другой отдел и другая задача.
-    assert sales_number(conn, "9214401135") is False
+    assert sales_number(conn, "9214401135") is True
+    # Другие отделы (поиск, ключевые клиенты) по-прежнему не подключены.
+    upsert_manager(conn, vats_login="никитин", display_name="Никитин Сергей",
+                   synergy_user="9", plan_calls=None, active=1,
+                   dept="поиск", is_demo=0)
+    conn.execute("UPDATE managers SET phone = '9216482724' WHERE vats_login = 'никитин'")
+    assert sales_number(conn, "9216482724") is False
 
 
 def test_звонок_с_рекламы_не_разбирается_как_личный(conn):
