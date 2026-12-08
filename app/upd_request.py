@@ -30,13 +30,14 @@ def ru_date(iso: Any) -> str:
 
 
 def pick_report(docs: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Рапорт среди документов сделки (самый свежий из подходящих)."""
+    """Рапорт среди документов сделки: файл с «рапорт» в имени, иначе самый свежий из любых файлов
+    (решение владельца 08.12: имя не обязано быть «рапорт», пока проверяем только наличие файла)."""
     files = [d for d in docs if (d.get("attributes") or {}).get("download-link")]
     if not files:
         return None
     named = [d for d in files if "рапорт" in str((d["attributes"].get("name") or "")).lower()]
-    pool = named or (files if len(files) == 1 else [])
-    return max(pool, key=lambda d: d["attributes"].get("created-at") or "") if pool else None
+    pool = named or files
+    return max(pool, key=lambda d: d["attributes"].get("created-at") or "")
 
 
 def build_text(deal: dict[str, Any], deal_id: str, *, client_name: str, inn: str, transports: list[str], performer: str,
@@ -80,8 +81,7 @@ def no_report_reason(docs: list[dict[str, Any]]) -> str:
     files = [d for d in docs if (d.get("attributes") or {}).get("download-link")]
     if not files:
         return "во вкладке «Документы» нет файлов"
-    return (f"во вкладке «Документы» {len(files)} файлов, но ни один не назван «рапорт» и выбрать нельзя: "
-            "добавьте слово «рапорт» в название нужного файла или оставьте один файл")
+    return "во вкладке «Документы» нет файлов"
 
 
 def fetch_report(url: str) -> bytes:

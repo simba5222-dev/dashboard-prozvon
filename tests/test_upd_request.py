@@ -8,7 +8,7 @@ def doc(i, name, created="2026-11-25T10:00:00", link="http://x/f"):
 def test_pick_report():
     assert pick_report([]) is None
     assert pick_report([doc(1, "scan.pdf")])["id"] == 1                      # единственный файл — берём
-    assert pick_report([doc(1, "договор.pdf"), doc(2, "scan.pdf")]) is None   # несколько и ни одного рапорта — не угадываем
+    assert pick_report([doc(1, "договор.pdf", "2026-11-20"), doc(2, "scan.pdf", "2026-11-22")])["id"] == 2   # имя не «рапорт» — берём свежий файл
     docs = [doc(1, "Рапорт_1.pdf", "2026-11-20"), doc(2, "договор.pdf"), doc(3, "рапорт 2.pdf", "2026-11-24")]
     assert pick_report(docs)["id"] == 3                                       # свежий из рапортов
 

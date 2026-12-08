@@ -167,11 +167,11 @@ def test_upd_no_documents_at_all(env):
     assert r[0] == "noreport" and "нет файлов" in r[2] and "нет файлов" in FakeMax.sent[0]["text"]
 
 
-def test_upd_several_files_none_named_report_says_so(env):
+def test_upd_several_files_none_named_report_still_counts(env, monkeypatch):
     env.crm.docs = [doc("Акт.pdf"), doc("Фото.jpg")]
+    monkeypatch.setattr(ur.httpx, "get", lambda url, **k: httpx.Response(200, content=b"%PDF-1.4 data", headers={"content-type": "application/pdf"}, request=httpx.Request("GET", url)))
     ur._handle_locked("D1", env.s, env.conn)
-    r = rows(env, "upd")[0]
-    assert r[0] == "noreport" and "2 файлов" in r[2] and "рапорт" in r[2]
+    assert rows(env, "upd")[0][0] == "sent"
 
 
 def test_upd_report_sent_to_helper(env, monkeypatch):
@@ -199,7 +199,7 @@ def test_upd_pick_report_prefers_latest_named_report():
     docs = [doc("Рапорт старый.pdf", "2026-11-20T10:00:00", "a"), doc("Рапорт новый.pdf", "2026-11-25T10:00:00", "b"), doc("Фото.jpg", "2026-11-26T10:00:00", "c")]
     assert ur.pick_report(docs)["attributes"]["download-link"] == "b"
     assert ur.pick_report([doc("Скан.pdf")])["attributes"]["download-link"] == "http://crm/f"      # единственный файл — берём
-    assert ur.pick_report([doc("A.pdf"), doc("B.pdf")]) is None
+    assert ur.pick_report([doc("A.pdf", "2026-11-20T10:00:00", "a"), doc("B.pdf", "2026-11-21T10:00:00", "b")])["attributes"]["download-link"] == "b"   # имя не «рапорт» — берём свежий файл
     assert ur.pick_report([{"attributes": {"name": "рапорт", "download-link": None}}]) is None
 
 
