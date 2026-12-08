@@ -1,0 +1,11 @@
+[Unit]
+Description=Дашборд: план прозвона на день (по будням в 6:30, готов к 8:30)
+
+[Timer]
+# системное время МСК; запас 2 часа на шпаргалки (платные вызовы Claude) и повтор при сбое
+OnCalendar=Mon..Fri *-*-* 06:30:00
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

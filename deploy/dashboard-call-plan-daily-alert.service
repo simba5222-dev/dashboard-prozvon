@@ -1,0 +1,8 @@
+[Unit]
+Description=Сторож: ежедневный план прозвона не собрался — сообщение в Telegram
+
+[Service]
+Type=oneshot
+User=claude
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/.venv/bin/python /home/claude/dashboard/scripts/notify_telegram.py "План прозвона на сегодня не собрался (dashboard-call-plan-daily). Смотреть: journalctl -u dashboard-call-plan-daily"
