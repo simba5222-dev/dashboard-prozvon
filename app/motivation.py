@@ -19,6 +19,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "data" / "motivation" / "deals_new.json"
+CO_CACHE = ROOT / "data" / "motivation" / "co_deals.json"   # сделки, где менеджер — соисполнитель
 WEEKS = 8
 WINDOW = 60
 BONUS_RATE = 0.03
@@ -42,6 +43,8 @@ GROUPS = {
         ("2. Заявки", [("orders", "Заявок создано", "sum", ""), ("orders_won", "Из них дошло до сделки", "sum", "")]),
         ("3. Задачи", [("tasks", "Задач поставлено", "sum", ""), ("tasks_done", "Задач выполнено", "sum", "")]),
         ("4. База исполнителей", [("saved_pct", "Названная техника уже в базе, %", "ratio:saved:checked", "%")]),
+        ("6. Сделки, где он соисполнитель", [("co_deals", "Сделок с его участием", "sum", ""), ("co_done", "Из них завершено", "sum", ""),
+                                             ("co_sum", "Сумма таких сделок, ₽", "sum", "₽")]),
         ("5. Качество разговора (0–2)", [("sk_price", "Узнал цену", "avg:sk_price", ""), ("sk_availability", "Спросил, есть ли свободная", "avg:sk_availability", ""),
                                          ("sk_next_step", "Договорился о следующем шаге", "avg:sk_next_step", "")]),
     ],
@@ -89,6 +92,17 @@ def _deals() -> list[dict]:
         return json.loads(CACHE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
+
+
+def _co_deals(login: str) -> list[dict]:
+    try:
+        return json.loads(CO_CACHE.read_text(encoding="utf-8")).get(login, [])
+    except (OSError, ValueError):
+        return []
+
+
+def _is_done(x: dict) -> bool:
+    return x.get("kind") == "won" or x.get("stage") in DONE_NAMES
 
 
 def cache_time() -> str:
@@ -145,6 +159,12 @@ def daily(conn: sqlite3.Connection, login: str, kind: str, since: date) -> dict[
         for d in D:
             D[d]["bonus"] = D[d].get("delta", 0) * BONUS_RATE
     else:
+        for x in _co_deals(login):        # сделки, где он соисполнитель, — по дате создания сделки
+            if x.get("created", "") >= s:
+                d = date.fromisoformat(x["created"])
+                D[d]["co_deals"] += 1
+                D[d]["co_done"] += _is_done(x)
+                D[d]["co_sum"] += x.get("sum_z") or 0
         for r in conn.execute("SELECT local_date d, verdict v FROM search_checks WHERE vats_login=? AND local_date>=? AND is_demo=0 AND verdict IN ('all_saved','missing','no_cards')", (login, s)):
             d = date.fromisoformat(r["d"])
             D[d]["checked"] += 1
@@ -327,8 +347,55 @@ def build(conn: sqlite3.Connection, login: str, today: date | None = None, perio
                           "svg": line_svg(vals, labels, unit), "prev": _fmt(pv, unit), "main": key == "revived_pct"})
         groups.append({"title": gtitle, "cards": cards})
     tot = _agg(D, series[0][0], today)
-    return {"login": login, "kind": kind, "groups": groups, "period": period, "title": title, "vs": vs_text,
+    co_list = []
+    if kind == "поиск":
+        mine = sorted(_co_deals(login), key=lambda x: x.get("created", ""), reverse=True)
+        a, b = cur[0].isoformat(), cur[1].isoformat()
+        co_list = [x for x in mine if a <= x.get("created", "") <= b] or mine[:10]
+        co_in_period = any(a <= x.get("created", "") <= b for x in mine)
+    else:
+        co_in_period = True
+    return {"co_list": co_list, "co_in_period": co_in_period, "co_total": len(_co_deals(login)), "login": login, "kind": kind, "groups": groups, "period": period, "title": title, "vs": vs_text,
             "span": (cur[1] - cur[0]).days + 1, "no_sum_i": int(tot.get("no_sum_i", 0))}
+
+
+def _refresh_co_deals(cl: Any, settings: Any, num: Any) -> None:
+    """Сделки, где менеджер поиска записан соисполнителем (решение владельца 09.12.2026): только чтение."""
+    import sqlite3 as sq
+    db = sq.connect(f"file:{settings.db_path}?mode=ro", uri=True)
+    users = {r[0]: str(r[1]) for r in db.execute(
+        "SELECT vats_login, synergy_user FROM managers WHERE dept='поиск' AND active=1 AND synergy_user IS NOT NULL")}
+    db.close()
+    since = (date.today() - timedelta(days=200)).isoformat()
+    out: dict[str, list[dict]] = {}
+    for login, uid in users.items():
+        rows_out: list[dict] = []
+        for page in range(1, 40):
+            q = cl.get("deals", per_page=50, page=page, sort="-created-at", include="stage,company",
+                       **{"filter[performers]": uid})
+            inc = {(i["type"], str(i["id"])): i.get("attributes") or {} for i in q.get("included") or []}
+            rows = q.get("data") or []
+            stop = False
+            for d in rows:
+                a = d.get("attributes") or {}
+                if str(a.get("created-at") or "")[:10] < since:
+                    stop = True
+                    continue
+                rel = d.get("relationships") or {}
+                st, co = ((rel.get(k) or {}).get("data") for k in ("stage", "company"))
+                stg = inc.get(("deal-stages", str(st["id"])), {}) if st else {}
+                cu = a.get("customs") or {}
+                rows_out.append({"id": str(d["id"]), "number": a.get("number"), "created": str(a.get("created-at") or "")[:10],
+                                 "company": str(inc.get(("companies", str(co["id"])), {}).get("name") or "") if co else "",
+                                 "stage": str(stg.get("name") or ""), "kind": str(stg.get("kind") or ""),
+                                 "sum_z": num(cu.get("custom-11983")) or num(a.get("amount"))})
+            if stop or len(rows) < 50:
+                break
+        out[login] = rows_out
+    CO_CACHE.parent.mkdir(exist_ok=True)
+    tmp = CO_CACHE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(CO_CACHE)
 
 
 def refresh_deals(settings: Any, since: str) -> int:
@@ -365,6 +432,7 @@ def refresh_deals(settings: Any, since: str) -> int:
                         "sum_i": num(cu.get("custom-11911")) or ((hi * ri) if hi and ri else None)})
         if stop or len(rows) < 50:
             break
+    _refresh_co_deals(cl, settings, num)
     CACHE.parent.mkdir(exist_ok=True)
     tmp = CACHE.with_suffix(".tmp")
     tmp.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")

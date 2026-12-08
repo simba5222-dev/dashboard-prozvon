@@ -33,4 +33,16 @@
 <div class="mot-card{% if c.main %} main{% endif %}"><div class="lbl">{{ c.label }}</div><div class="now">{{ c.now }}</div>
 {% if c.badge %}<span class="badge {{ c.tone }}">{{ c.badge }}</span>{% endif %}{{ c.svg|safe }}</div>{% endfor %}</div></section>
 {% endfor %}
+{% if data.kind == 'поиск' %}
+<section class="mot-group"><h2>Сделки, где {{ who|capitalize }} записан соисполнителем</h2>
+<p class="mot-note">{% if data.co_in_period %}Сделки, созданные в выбранном периоде.{% else %}В выбранном периоде таких сделок нет — показаны последние. Всего за 200 дней: {{ data.co_total }}.{% endif %}</p>
+{% if data.co_list %}<div class="panel"><div class="panel-body scroll"><table class="cmp">
+<tr><th>Сделка</th><th>Создана</th><th>Компания</th><th>Этап</th><th class="num">Сумма, ₽</th></tr>
+{% for x in data.co_list %}<tr><td><a href="https://app.synergycrm.ru/deals/{{ x.id }}" target="_blank">№{{ x.number }}</a></td>
+<td class="mono">{{ x.created }}</td><td>{{ x.company or '—' }}</td><td>{{ x.stage or '—' }}</td>
+<td class="num">{{ '{:,.0f}'.format(x.sum_z).replace(',', ' ') if x.sum_z else '—' }}</td></tr>{% endfor %}
+</table></div></div>
+{% else %}<div class="empty"><b>Данных пока нет</b>Кэш сделок обновляется раз в 3 часа.</div>{% endif %}
+</section>
+{% endif %}
 {% endblock %}
