@@ -6,5 +6,5 @@ After=network-online.target
 Type=oneshot
 User=agent
 WorkingDirectory=/home/claude/dashboard
-ExecStart=/home/claude/dashboard/scripts/warehouse_load.sh
+ExecStart=/bin/bash -c "/home/claude/dashboard/scripts/warehouse_load.sh && /home/claude/dashboard/scripts/warehouse_load_finance.sh"
 TimeoutStartSec=600
