@@ -636,8 +636,12 @@ def caught_rows(conn: sqlite3.Connection, since: str, until: str,
 
 def orders_of_period(
     conn: sqlite3.Connection, since: str, until: str, kind: str | None = None,
+    logins: tuple[str, ...] | None = None,
 ) -> list[dict[str, Any]]:
     """Заявки, заведённые по звонкам за период — все, а не только прозвона.
+
+    `logins` — оставить заявки, по звонкам которых работали эти менеджеры
+    (решение владельца 09.12.2026: «мои» — Ткачевин, Никитин, Кудрин).
 
     Раньше здесь стоял отбор `k.in_group = 1`, и страница показывала 18 заявок
     из 159: заявки от входящих звонков — «Пойманная с прослушки» и прочие — на
@@ -654,6 +658,9 @@ def orders_of_period(
         where.append("o.stage_kind = 'won'")
     elif kind == "rop":
         where.append("r.needs_rop = 1")
+    if logins:
+        where.append(f"k.vats_login IN ({','.join('?' * len(logins))})")
+        params.extend(logins)
     rows = conn.execute(
         f"""
         SELECT o.*, k.local_date, k.in_group, k.direction, c.contact_name, c.company_name,

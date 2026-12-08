@@ -1220,11 +1220,15 @@ async def record_file(request: Request, uid: str) -> Any:
     return FileResponse(path, media_type="audio/mpeg")
 
 
+# «Мои» менеджеры владельца: Ткачевин и Кудрин (прозвон), Никитин (поиск).
+MY_MANAGERS = ("ткачевин", "кудрин", "никитин")
+
+
 @app.get("/orders", response_class=HTMLResponse)
 async def orders_page(
-    request: Request, since: str = "", until: str = "", kind: str = "",
+    request: Request, since: str = "", until: str = "", kind: str = "", who: str = "mine",
 ) -> Any:
-    """Заявки за период и чем они кончились."""
+    """Заявки за период и чем они кончились. По умолчанию — только «мои» менеджеры."""
     settings: Settings = request.app.state.settings
     conn = request.app.state.db
     until = as_date(until) or local_now(settings.timezone_offset_hours).strftime("%Y-%m-%d")
@@ -1234,7 +1238,8 @@ async def orders_page(
 
     # Считаем по всем заявкам периода, а не по отфильтрованным: иначе цифра
     # «нужна помощь» прыгает при переключении вкладки, и по ней нельзя перейти.
-    everything = orders_of_period(conn, since, until, None)
+    everything = orders_of_period(conn, since, until, None,
+                                  logins=None if who == "all" else MY_MANAGERS)
     if kind == "rop":
         rows = [r for r in everything if r["needs_rop"]]
     elif kind == "lost":
@@ -1247,7 +1252,7 @@ async def orders_page(
         rows = everything
     ctx = _base_context(request)
     ctx.update({
-        "since": since, "until": until, "kind": kind, "orders": rows,
+        "since": since, "until": until, "kind": kind, "orders": rows, "who": who,
         "total": len(everything),
         "won": sum(1 for r in everything if r["stage_kind"] == "won"),
         "lost": sum(1 for r in everything if r["stage_kind"] == "lost"),

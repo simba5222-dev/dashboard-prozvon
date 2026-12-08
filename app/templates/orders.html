@@ -33,7 +33,7 @@
 
 {% block content %}
 {# Редизайн 09.12.2026: сводка-фильтры сверху, одна строка на заявку, поиск по таблице. #}
-{% set q = base ~ '/orders?since=' ~ since ~ '&until=' ~ until %}
+{% set q = base ~ '/orders?since=' ~ since ~ '&until=' ~ until ~ '&who=' ~ who %}
 <div class="pagehead">
   <div class="t">
     <h1>Заявки</h1>
@@ -41,7 +41,7 @@
       разговорам с клиентом · {{ since }} — {{ until }}</p>
   </div>
   <form class="datebar" method="get" action="{{ base }}/orders">
-    <input type="hidden" name="kind" value="{{ kind }}">
+    <input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="who" value="{{ who }}">
     <input type="date" name="since" value="{{ since }}" onchange="this.form.submit()" aria-label="С">
     <span class="dim">—</span>
     <input type="date" name="until" value="{{ until }}" onchange="this.form.submit()" aria-label="По">
@@ -60,6 +60,10 @@
   <div class="panel-head">
     <h2>{% if kind == 'lost' %}Проваленные{% elif kind == 'won' %}Сделки{% elif kind == 'rop' %}Нужна помощь руководителя{% elif kind == 'open' %}В работе{% else %}Все заявки{% endif %}
       <span class="sub">· {{ orders|length }}</span></h2>
+    <span class="seg" title="Чьи заявки">
+      <a class="{{ 'on' if who != 'all' }}" href="{{ base }}/orders?since={{ since }}&until={{ until }}&kind={{ kind }}&who=mine">мои: Ткачевин, Кудрин, Никитин</a>
+      <a class="{{ 'on' if who == 'all' }}" href="{{ base }}/orders?since={{ since }}&until={{ until }}&kind={{ kind }}&who=all">все менеджеры</a>
+    </span>
     <span class="seg">
       <a class="{{ 'on' if not kind }}" href="{{ q }}">все</a>
       <a class="{{ 'on' if kind == 'open' }}" href="{{ q }}&kind=open">в работе</a>
