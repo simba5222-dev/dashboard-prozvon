@@ -1,0 +1,10 @@
+[Unit]
+Description=Загрузка склада данных (этап 1: звонки, заявки, сделки) на офисный PostgreSQL
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=agent
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/scripts/warehouse_load.sh
+TimeoutStartSec=600
