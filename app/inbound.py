@@ -327,10 +327,11 @@ def process(conn: sqlite3.Connection, settings: Settings, call: dict[str, Any],
         "diversion": digits(dialed), "started_at": started,
     }))
     яндексом = settings.screen_engine == "yandex"
+    claude = settings.screen_engine == "claude"      # решение владельца 08.12.2026: разборы звонков идут через Claude
     verdict = analyzer.screen_call(
         transcript, "",
-        api_key=(settings.yandex_api_key if яндексом else settings.openai_api_key) or "",
-        model=settings.yandex_model if яндексом else settings.analysis_model,
+        api_key=(settings.yandex_api_key if яндексом else settings.anthropic_api_key if claude else settings.openai_api_key) or "",
+        model=settings.yandex_model if яндексом else settings.anthropic_model if claude else settings.analysis_model,
         engine=settings.screen_engine, folder=settings.yandex_folder or "",
         own_company=settings.own_company,
         context=контекст,
@@ -607,13 +608,18 @@ def create_lead(conn: sqlite3.Connection, settings: Settings, call: dict[str, An
         return {"uid": uid, "request": True, "order": target, "enriched": True,
                 "manager": manager["display_name"] if manager else "—"}
 
+    # Решение владельца 09.12.2026: заявки заводим ТОЛЬКО на действующих менеджеров, не на тестовый аккаунт. Не опознали менеджера (или он
+    # уволен/демо) — заявку не создаём, звонок остаётся в разборе с пометкой, владелец видит его в отчёте.
+    if manager is None or not manager["synergy_user"] or not manager["active"] or manager["is_demo"]:
+        who = manager["display_name"] if manager is not None else "не опознан"
+        logger.warning("звонок %s: заявка не создана — нет действующего менеджера (%s)", uid, who)
+        return {"uid": uid, "request": True, "order": None, "skipped": f"нет действующего менеджера ({who})",
+                "manager": manager["display_name"] if manager else "—"}
     order_id = writer.create_order(
         contact_id=contact["id"], name=settings.crm_lead_order_name, stage_id=stage_id,
-        responsible_id=settings.crm_lead_responsible,
+        responsible_id=str(manager["synergy_user"]),
         customs=customs, comment=comment,
     )
-    if order_id and manager is not None and manager["synergy_user"]:
-        writer.add_performer(order_id, manager["synergy_user"])
     if order_id:
         writer.mark_call(uid, f"заявка {order_id} — «{settings.crm_lead_order_name}»")
         writer.set_call_result(uid, call_result_text(verdict, True, order_id=order_id))
