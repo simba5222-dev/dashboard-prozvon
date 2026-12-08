@@ -62,8 +62,11 @@ def parse_request(text: str) -> dict | None:
     amt = _amount(t[m.start():] if m else t) or _amount(t)
     if starts_zalog and not m and not (amt and has_money_target):
         return None                                           # «Залог за работу…» без суммы и реквизитов — просто упоминание
+    explains_payment = re.match(r"\W*(?:https?://\S+\s*)?(?:окончательн\w+\s+|частичн\w+\s+)?(?:до|пред)?оплат", t, re.I)   # «Оплата за работу…» — менеджер объясняет приход
     if asks_back:
         kind = "Возврат залога заказчику"
+    elif explains_payment:
+        kind = "Оплата исполнителю"
     elif re.search(r"залог", tail, re.I) or starts_zalog or re.search(r"залог\w*\s+(?:исполнител|за\b)", t, re.I) and not re.search(r"оплат", tail, re.I):
         kind = "Залог исполнителю"
     else:

@@ -136,6 +136,15 @@ def save_outgoing(conn: sqlite3.Connection, msgs: list[dict], now: str) -> int:
             for ref in {int(x) for x in re.findall(r"t\.me/c/\d+/(\d+)", m["text"])}:
                 conn.execute("UPDATE zalogi_out SET returned_msg_id=?, returned_at=?, returned_how='по ссылке (сообщение менеджера)' WHERE msg_id=? AND returned_at IS NULL",
                              (m["id"], m["date"], ref))
+    # заголовок «Оплата за работу…» — это оплата; но если на просьбу потом ссылается «Возврат залога», значит менеджер называл её залогом
+    conn.execute("UPDATE zalogi_out SET kind='Залог исполнителю' WHERE kind='Оплата исполнителю' AND returned_how LIKE 'по ссылке%'")
+    # «Оплата за работу… Запрос на отправку залога по данной оплате был <ссылка>» — оплата пришла, залог по ней закрыт
+    for m in msgs:
+        tx = m["text"] or ""
+        if re.match(r"\W*(?:до|пред)?оплат", tx, re.I) and re.search(r"залог", tx, re.I):
+            for ref in {int(x) for x in re.findall(r"t\.me/c/\d+/(\d+)", tx)}:
+                conn.execute("UPDATE zalogi_out SET returned_msg_id=?, returned_at=?, returned_how='закрыт оплатой' WHERE msg_id=? AND returned_at IS NULL AND kind LIKE 'Залог%'",
+                             (m["id"], m["date"], ref))
     # возврат без ссылки («Возврат залога за 2 смены …»): закрываем залог, только если он ровно один — та же сумма, тот же менеджер, отправлен раньше
     used = {r[0] for r in conn.execute("SELECT returned_msg_id FROM zalogi_out WHERE returned_msg_id IS NOT NULL")}
     for mid, at, amt, mgr in conn.execute("SELECT msg_id, received_at, amount, manager FROM zalogi_cash WHERE op_type = 'Возврат залога' AND purpose NOT LIKE '%t.me/c/%' ORDER BY received_at").fetchall():

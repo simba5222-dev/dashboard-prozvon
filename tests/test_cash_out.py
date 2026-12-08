@@ -7,7 +7,7 @@ T2 = ("Оплата за песок, набережная реки монаст�
 
 def test_deposit_request():
     r = parse_request(T1)
-    assert r["kind"] == "Залог исполнителю" and r["amount"] == 30000 and r["phone"] == "79523691585" and r["bank"] == "сбер"
+    assert r["kind"] == "Оплата исполнителю" and r["amount"] == 30000 and r["phone"] == "79523691585" and r["bank"] == "сбер"
     assert r["recipient"] == "Дмитрий Александрович П" and r["executor"] == "АТП" and "крана" in r["about"]
 
 
