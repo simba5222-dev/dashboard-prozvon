@@ -1111,7 +1111,7 @@ async def leads_approve(request: Request, uid: str, back: int = 0) -> Any:
 
 
 @app.get("/motivation", response_class=HTMLResponse)
-async def motivation_page(request: Request, who: str = "ткачевин") -> Any:
+async def motivation_page(request: Request, who: str = "ткачевин", p: str = "week") -> Any:
     """Мотивация менеджеров: недельные показатели в графиках и сравнение с прошлой неделей (только владелец)."""
     from fastapi import HTTPException
     from starlette.concurrency import run_in_threadpool
@@ -1123,8 +1123,8 @@ async def motivation_page(request: Request, who: str = "ткачевин") -> An
     who = who if who in logins else logins[0]
     conn = request.app.state.db
     names = {r["vats_login"]: r["display_name"] for r in conn.execute("SELECT vats_login, display_name FROM managers")}
-    data = await run_in_threadpool(motivation.build, conn, who)
-    ctx.update(data=data, who=who, tabs=[(l, " ".join(names.get(l, l).split()[:2])) for l in logins], cache_time=motivation.cache_time(), rate=int(motivation.BONUS_RATE * 100))
+    data = await run_in_threadpool(motivation.build, conn, who, None, p)
+    ctx.update(data=data, who=who, tabs=[(l, " ".join(names.get(l, l).split()[:2])) for l in logins], periods=list(motivation.PERIODS.items()), cache_time=motivation.cache_time(), rate=int(motivation.BONUS_RATE * 100))
     return TEMPLATES.TemplateResponse("motivation.html", ctx)
 
 

@@ -19,9 +19,11 @@
 .mot-card .badge.flat{background:var(--warn-soft);color:var(--warn)}
 .mot-card svg{margin-top:8px;display:block}
 </style>
-<h1>Мотивация менеджеров</h1>
-<div class="mot-tabs">{% for l, n in tabs %}<a href="{{ base }}/motivation?who={{ l }}"{% if l == who %} class="on"{% endif %}>{{ n }}</a>{% endfor %}</div>
-<p class="mot-note">Недели с понедельника, последняя — идёт: {{ data.span }} из 5 рабочих дней, с прошлой неделей она сравнивается за то же число дней. Последний столбец — текущая неделя.
+<div class="pagehead"><div class="t"><h1>Мотивация менеджеров</h1>
+<p class="crumbs"><b>{{ data.title }}</b> · {{ data.vs }}</p></div>
+<span class="seg" title="Период">{% for k, n in periods %}<a class="{{ 'on' if k == data.period }}" href="{{ base }}/motivation?who={{ who }}&p={{ k }}">{{ n }}</a>{% endfor %}</span></div>
+<div class="mot-tabs">{% for l, n in tabs %}<a href="{{ base }}/motivation?who={{ l }}&p={{ data.period }}"{% if l == who %} class="on"{% endif %}>{{ n }}</a>{% endfor %}</div>
+<p class="mot-note">Большое число — значение за выбранный период на сегодня; бейдж — сравнение с тем же числом дней предыдущего периода. Кривая показывает последние {% if data.period == 'day' %}14 дней{% elif data.period == 'week' %}8 недель{% else %}6 месяцев{% endif %}; пустой кружок и пунктир — текущий период, он ещё идёт.
 {% if data.kind == 'прозвон' %}«Оживление»: клиент из списка «не работали 3+ месяца», с которым был разговор от 20 с, и за 60 дней после него у компании появилась сделка (сделки до звонка не считаются).
 Дельта = Сумма З − Сумма И, бонус {{ rate }} % от дельты совершённых сделок.{% if data.no_sum_i %} Сделок без «Суммы И» (в дельту не вошли): {{ data.no_sum_i }}.{% endif %}
 Сделки из CRM обновлены {{ cache_time }}.{% endif %}</p>

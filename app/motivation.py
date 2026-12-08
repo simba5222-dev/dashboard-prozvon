@@ -201,67 +201,134 @@ def _fmt(v: float | None, unit: str) -> str:
     return f"{v:.2f}" if v != int(v) and abs(v) < 10 else f"{v:,.0f}".replace(",", " ")
 
 
-def bar_svg(vals: list[float | None], labels: list[str], unit: str) -> str:
-    W, H, top, bot = 340, 120, 18, 20
+def line_svg(vals: list[float | None], labels: list[str], unit: str, partial_last: bool = True) -> str:
+    """Кривая с точками: видно динамику, а не только последний столбец.
+
+    Последняя точка — идущий период, он неполный: рисуем её пустым кружком, а
+    отрезок к ней пунктиром, чтобы незавершённый период не читался как провал.
+    """
+    W, H, top, bot, pad = 340, 130, 22, 22, 16
     n = len(vals)
-    mx = max([v for v in vals if v is not None] + [0.0001])
-    bw = W / n
+    pts = [v for v in vals if v is not None]
+    mx = max(pts + [0.0001])
+    mn = min(pts + [0])
+    span = (mx - mn) or 1.0
+    step = (W - 2 * pad) / max(n - 1, 1)
+
+    def xy(i: int, v: float) -> tuple[float, float]:
+        return pad + i * step, top + (H - top - bot) * (1 - (v - mn) / span)
+
     parts = [f'<svg viewBox="0 0 {W} {H}" role="img" width="100%" preserveAspectRatio="xMidYMid meet">']
-    parts.append(f'<line x1="0" x2="{W}" y1="{H-bot}" y2="{H-bot}" stroke="var(--line-2)"/>')
-    for i, v in enumerate(vals):
-        x = i * bw + bw * 0.18
-        w = bw * 0.64
+    parts.append(f'<line x1="{pad}" x2="{W - pad}" y1="{H - bot}" y2="{H - bot}" stroke="var(--line-2)"/>')
+    known = [(i, v) for i, v in enumerate(vals) if v is not None]
+    if len(known) >= 2:
+        solid = known[:-1] if partial_last and known[-1][0] == n - 1 else known
+        if len(solid) >= 2:
+            line = " ".join(f"{xy(i, v)[0]:.1f},{xy(i, v)[1]:.1f}" for i, v in solid)
+            area = f"{xy(solid[0][0], 0)[0]:.1f},{H - bot} {line} {xy(solid[-1][0], 0)[0]:.1f},{H - bot}"
+            parts.append(f'<polygon points="{area}" fill="var(--accent-soft)" opacity=".7"/>')
+            parts.append(f'<polyline points="{line}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>')
+        if partial_last and known[-1][0] == n - 1 and len(known) >= 2:
+            (i0, v0), (i1, v1) = known[-2], known[-1]
+            parts.append(f'<line x1="{xy(i0, v0)[0]:.1f}" y1="{xy(i0, v0)[1]:.1f}" x2="{xy(i1, v1)[0]:.1f}" y2="{xy(i1, v1)[1]:.1f}" '
+                         'stroke="var(--accent)" stroke-width="2" stroke-dasharray="4 3"/>')
+    peak = max(known, key=lambda a: a[1])[0] if known else -1
+    for i, v in known:
+        x, y = xy(i, v)
         last = i == n - 1
-        if v is not None:
-            h = (H - top - bot) * (v / mx) if mx else 0
-            y = H - bot - h
-            fill = "var(--accent)" if last else "var(--line-2)"
-            parts.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{max(h,1):.1f}" rx="2" fill="{fill}"/>')
-            parts.append(f'<text x="{x+w/2:.1f}" y="{y-4:.1f}" text-anchor="middle" font-size="10" fill="var(--ink-2)">{escape(_fmt(v, unit))}</text>')
-        parts.append(f'<text x="{x+w/2:.1f}" y="{H-6}" text-anchor="middle" font-size="9" fill="var(--ink-3)">{escape(labels[i])}</text>')
+        if last and partial_last:
+            parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="var(--surface)" stroke="var(--accent)" stroke-width="2"/>')
+        else:
+            parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3" fill="var(--accent)"/>')
+        if last or i == peak:
+            parts.append(f'<text x="{x:.1f}" y="{y - 8:.1f}" text-anchor="middle" font-size="10" font-weight="600" fill="var(--ink)">{escape(_fmt(v, unit))}</text>')
+    step_lbl = 1 if n <= 8 else 2
+    for i, lab in enumerate(labels):
+        if i % step_lbl == 0 or i == n - 1:
+            parts.append(f'<text x="{pad + i * step:.1f}" y="{H - 7}" text-anchor="middle" font-size="9" fill="var(--ink-3)">{escape(lab)}</text>')
     parts.append("</svg>")
     return "".join(parts)
 
 
-def build(conn: sqlite3.Connection, login: str, today: date | None = None) -> dict[str, Any]:
+MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
+WEEKDAYS = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
+PERIODS = {"day": "День", "week": "Неделя", "month": "Месяц"}
+VS = {"day": "ко вчера", "week": "к прошлой неделе", "month": "к прошлому месяцу"}
+
+
+def _month_start(d: date, back: int = 0) -> date:
+    m = d.month - 1 - back
+    return date(d.year + m // 12, m % 12 + 1, 1)
+
+
+def _periods(today: date, period: str):
+    """(ряд для кривой, текущий период, период сравнения, подписи) — всё с границами по датам."""
+    if period == "day":
+        days = [today - timedelta(days=13 - k) for k in range(14)]
+        series = [(d, d) for d in days]
+        labels = [f"{d:%d.%m}" for d in days]
+        cur, prev = (today, today), (today - timedelta(days=1), today - timedelta(days=1))
+        title = f"Сегодня, {today.day} {MONTHS[today.month - 1]} ({WEEKDAYS[today.weekday()]}) — день ещё идёт"
+        vs = f"сравнение со вчера, {prev[0]:%d.%m}"
+    elif period == "week":
+        cm = monday(today)
+        mons = [cm - timedelta(weeks=7 - k) for k in range(8)]
+        series = [(m, m + timedelta(days=6)) for m in mons[:-1]] + [(cm, today)]
+        labels = [f"{m:%d.%m}" for m in mons]
+        n = (today - cm).days
+        cur = (cm, today)
+        prev = (cm - timedelta(weeks=1), cm - timedelta(weeks=1) + timedelta(days=n))
+        title = f"Неделя с {cm:%d.%m} по {today:%d.%m} — {n + 1} {'день' if n == 0 else 'дня' if n < 4 else 'дней'} из 7"
+        vs = f"сравнение с {prev[0]:%d.%m}–{prev[1]:%d.%m}"
+    else:
+        starts = [_month_start(today, 5 - k) for k in range(6)]
+        series = []
+        for k, s in enumerate(starts):
+            e = today if k == 5 else _month_start(today, 4 - k) - timedelta(days=1)
+            series.append((s, e))
+        labels = [f"{MONTHS[s.month - 1][:3]}" for s in starts]
+        cs = starts[-1]
+        ps = starts[-2]
+        pe_full = cs - timedelta(days=1)
+        pe = min(pe_full, ps + timedelta(days=(today - cs).days))
+        cur, prev = (cs, today), (ps, pe)
+        title = f"{MONTHS[cs.month - 1].capitalize()} {cs.year}: с {cs.day} по {today.day} — {(today - cs).days + 1} дн. из {(_month_start(today, -1) - cs).days}"
+        vs = f"сравнение с {ps.day}–{pe.day} {MONTHS[ps.month - 1]}"
+    return series, cur, prev, labels, title, vs
+
+
+def build(conn: sqlite3.Connection, login: str, today: date | None = None, period: str = "week") -> dict[str, Any]:
     today = today or date.today()
+    period = period if period in PERIODS else "week"
     kind = dict(MANAGERS)[login]
-    cur_mon = monday(today)
-    start = cur_mon - timedelta(weeks=WEEKS - 1)
-    D = daily(conn, login, kind, start)
-    mons = [start + timedelta(weeks=i) for i in range(WEEKS)]
-    span = min((today - cur_mon).days, 4)           # сколько рабочих дней текущей недели прошло (0–4)
-    labels = [f"{m:%d.%m}" for m in mons]
-    weekly = []
-    for i, m in enumerate(mons):
-        last = i == WEEKS - 1
-        weekly.append(_agg(D, m, m + timedelta(days=span if last else 4)))
-    prev_same = _agg(D, mons[-2], mons[-2] + timedelta(days=span))
+    series, cur, prev, labels, title, vs_text = _periods(today, period)
+    D = daily(conn, login, kind, series[0][0])
+    buckets = [_agg(D, a, b) for a, b in series]
+    cur_c = _agg(D, *cur)
+    prev_c = _agg(D, *prev)
     groups = []
-    for title, items in GROUPS[kind]:
+    for gtitle, items in GROUPS[kind]:
         cards = []
         for key, label, spec, unit in items:
-            vals = []
-            for w in weekly:
-                v = w.get(key, 0.0) if spec == "sum" else _value(spec, w)
-                vals.append(v)
-            cur = vals[-1]
-            pv = prev_same.get(key, 0.0) if spec == "sum" else _value(spec, prev_same)
+            vals = [(w.get(key, 0.0) if spec == "sum" else _value(spec, w)) for w in buckets]
+            now = cur_c.get(key, 0.0) if spec == "sum" else _value(spec, cur_c)
+            pv = prev_c.get(key, 0.0) if spec == "sum" else _value(spec, prev_c)
+            vals[-1] = now
             badge, tone = "", ""
-            if cur is not None and pv not in (None, 0):
-                ch = (cur - pv) / abs(pv) * 100
-                badge = f"{'+' if ch >= 0 else '−'}{abs(ch):.0f}% к прошлой неделе"
+            if now is not None and pv not in (None, 0):
+                ch = (now - pv) / abs(pv) * 100
+                badge = f"{'+' if ch >= 0 else '−'}{abs(ch):.0f}% {VS[period]}"
                 tone = "up" if ch > 3 else "down" if ch < -3 else "flat"
-            elif cur is not None and pv == 0 and cur:
-                badge, tone = "в прошлую неделю было 0", "up"
-            elif cur is None:
+            elif now is not None and pv == 0 and now:
+                badge, tone = {"day": "вчера было 0", "week": "на прошлой неделе было 0", "month": "в прошлом месяце было 0"}[period], "up"
+            elif now is None:
                 badge = "нет данных"
-            cards.append({"label": label, "now": _fmt(cur, unit), "badge": badge, "tone": tone, "svg": bar_svg(vals, labels, unit),
-                          "prev": _fmt(pv, unit), "main": key == "revived_pct"})
-        groups.append({"title": title, "cards": cards})
-    cur_c, tot = weekly[-1], _agg(D, start, today)
-    return {"login": login, "kind": kind, "groups": groups, "span": span + 1, "week_label": f"{cur_mon:%d.%m}",
-            "no_sum_i": int(tot.get("no_sum_i", 0))}
+            cards.append({"label": label, "now": _fmt(now, unit), "badge": badge, "tone": tone,
+                          "svg": line_svg(vals, labels, unit), "prev": _fmt(pv, unit), "main": key == "revived_pct"})
+        groups.append({"title": gtitle, "cards": cards})
+    tot = _agg(D, series[0][0], today)
+    return {"login": login, "kind": kind, "groups": groups, "period": period, "title": title, "vs": vs_text,
+            "span": (cur[1] - cur[0]).days + 1, "no_sum_i": int(tot.get("no_sum_i", 0))}
 
 
 def refresh_deals(settings: Any, since: str) -> int:
