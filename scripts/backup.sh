@@ -24,7 +24,7 @@ PROD_HOST=root@91.220.109.49
 PROD_KEY=/home/agent/.ssh/ru-proxy_ed25519
 SSH="ssh -o ConnectTimeout=15 -o BatchMode=yes -i $PROD_KEY"
 KEEP_DAYS=30
-RECORD_KEEP_DAYS=90    # решение владельца 08.12.2026: 90 дней (раньше 60)
+RECORD_KEEP_DAYS=30    # решение владельца 08.12.2026: 30 дней, оригиналы хранятся в ВАТС и подтягиваются при необходимости
 STAMP=$(date +%Y%m%d-%H%M%S)
 LOG="$LOCAL/backup.log"
 
