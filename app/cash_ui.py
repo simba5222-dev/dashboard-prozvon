@@ -121,6 +121,10 @@ def cash_page(request: Request):
 OUT_OVERDUE_DAYS = 14        # залог исполнителю отправлен, а возврата нет дольше этого срока — подсвечиваем
 
 
+NOTES_SCHEMA = """CREATE TABLE IF NOT EXISTS zalogi_notes (
+  msg_id INTEGER PRIMARY KEY, comment TEXT DEFAULT '', archived INTEGER DEFAULT 0, archive_reason TEXT DEFAULT '', by_user TEXT DEFAULT '', at TEXT)"""
+
+
 def _out_rows(conn) -> list[dict]:
     """Просьбы менеджеров выплатить залог/оплату исполнителю (группа «ЗАЛОГИ 2.0»): запрошено → отправлено кассиром («✅») → залог возвращён."""
     import sqlite3
@@ -131,8 +135,12 @@ def _out_rows(conn) -> list[dict]:
         crm = {r[0]: r[1] for r in conn.execute("SELECT name, crm_name FROM tg_senders WHERE crm_name != ''")}
     except Exception:   # noqa: BLE001 — таблиц ещё нет (передача из Амстердама не запускалась)
         return []
+    conn.execute(NOTES_SCHEMA)
+    notes = {r[0]: r for r in conn.execute("SELECT msg_id, comment, archived, archive_reason, by_user, at FROM zalogi_notes")}
     now = datetime.now(timezone(timedelta(hours=3)))
     for r in rows:
+        n = notes.get(r["msg_id"])
+        r["comment"], r["archived"], r["archive_reason"], r["note_by"], r["note_at"] = (n[1], bool(n[2]), n[3], n[4], n[5]) if n else ("", False, "", "", "")
         r["manager_tg"] = r.get("manager") or ""
         r["manager"] = crm.get(r["manager_tg"], r["manager_tg"])
         if r.get("returned_at"):
@@ -164,6 +172,29 @@ def outgoing_page(request: Request):
 @router.get("/payments/outgoing/api/rows")
 def api_out(request: Request):
     return {"rows": _out_rows(_db(request.app.state.settings)), "overdue_days": OUT_OVERDUE_DAYS}
+
+
+@router.post("/payments/outgoing/api/{msg_id}/note")
+async def api_out_note(request: Request, msg_id: int):
+    """Комментарий к залогу/оплате и перенос в архив («не возвратный»). Меняет только нашу таблицу заметок, в группу и CRM ничего не пишет; из архива можно вернуть."""
+    body = await request.json()
+
+    def go():
+        conn = _db(request.app.state.settings)
+        conn.execute(NOTES_SCHEMA)
+        if not conn.execute("SELECT 1 FROM zalogi_out WHERE msg_id = ?", (msg_id,)).fetchone():
+            raise _UserError("Такой просьбы нет")
+        old = conn.execute("SELECT comment, archived, archive_reason FROM zalogi_notes WHERE msg_id = ?", (msg_id,)).fetchone()
+        comment = (body["comment"] if "comment" in body else (old[0] if old else "")).strip()[:500]
+        archived = int(bool(body["archived"])) if "archived" in body else (old[1] if old else 0)
+        reason = (body.get("archive_reason") or "").strip()[:200] if archived else ""
+        if archived and not (comment or reason):
+            raise _UserError("Для архива напишите комментарий: почему залог не возвратный.")
+        conn.execute("INSERT OR REPLACE INTO zalogi_notes (msg_id, comment, archived, archive_reason, by_user, at) VALUES (?,?,?,?,?,?)",
+                     (msg_id, comment, archived, reason, (body.get("user") or "")[:60], _now()))
+        conn.commit()
+        return {"ok": True}
+    return await _run(request, go)
 
 
 @router.get("/payments/cash/bind")

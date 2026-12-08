@@ -190,24 +190,49 @@ $("#ov").onclick = e => { if (e.target.id === "ov") $("#ov").classList.remove("o
 load().catch(e => toast(e.message, true));
 
 // ── не вернувшиеся залоги исполнителям (из просьб менеджеров в группе; закрываются, когда менеджер пишет «Возврат залога») ──
+let DEP = [], DEPARCH = false;
+const dmy = s => { const x = (s || "").slice(0, 16); return x ? x.slice(8, 10) + "." + x.slice(5, 7) + "." + x.slice(2, 4) + " " + x.slice(11) : ""; };
 async function loadDeps() {
   const box = $("#deps");
   try {
     const d = await jget(BASE + "/payments/outgoing/api/rows");
-    const dep = (d.rows || []).filter(r => r.kind.startsWith("Залог") && (r.state === "sent" || r.state === "requested")).sort((a, b) => (a.confirmed_at || a.requested_at || "").localeCompare(b.confirmed_at || b.requested_at || ""));
-    const wait = [];
-    const sum = dep.reduce((t, r) => t + (r.amount || 0), 0);
-    const dmy = s => { const x = (s || "").slice(0, 16); return x ? x.slice(8, 10) + "." + x.slice(5, 7) + "." + x.slice(2, 4) + " " + x.slice(11) : ""; };
-    if (!dep.length && !wait.length) { box.innerHTML = '<div class="help" style="margin:0">Не вернувшихся залогов исполнителям нет.</div>'; return; }
-    box.innerHTML = `<h3 style="margin:0 0 6px;font-size:16px">Не вернувшиеся залоги исполнителям: ${dep.length} на ${rub(sum)}</h3>
-      <div class="mini" style="margin:0 0 8px">Залог закрывается сам, когда менеджер пишет в группе «Возврат залога» со ссылкой на просьбу (или без ссылки, если сумма и менеджер совпали ровно с одним залогом). Подробнее и история — во вкладке «Исходящие».${wait.length ? `` : ""}</div>
-      ${dep.length ? `<table class="c"><thead><tr><th>Дата перевода</th><th>Сумма</th><th>Менеджер</th><th>Кому переводили</th><th>Работа</th><th>Прошло</th></tr></thead><tbody>` + dep.map(r =>
-        `<tr${r.overdue ? ' style="background:#fff4f2"' : ""}><td style="white-space:nowrap">${esc(dmy(r.confirmed_at || r.requested_at))}${r.confirmed_at ? "" : ' <span class="mini">(касса не подтвердила)</span>'}<div><a class="mini" href="${esc(r.link)}" target="_blank" rel="noopener">просьба в группе</a></div></td>
-        <td class="amt">${r.amount ? rub(r.amount) : "—"}</td><td><span title="${esc(r.manager_tg)}">${esc(r.manager)}</span></td>
-        <td>${esc(r.executor || "—")}<div class="mini">${esc([r.recipient, r.phone ? "+" + r.phone : "", r.bank].filter(Boolean).join(" · "))}</div></td>
-        <td class="mini">${esc(r.about)}</td><td>${r.days != null ? r.days + " дн." : ""}${r.overdue ? ' <span class="tag k-Не">просрочен</span>' : ""}</td></tr>`).join("") + "</tbody></table>" : ""}`;
+    DEP = (d.rows || []).filter(r => r.kind.startsWith("Залог") && (r.state === "sent" || r.state === "requested"))
+      .sort((a, b) => (a.confirmed_at || a.requested_at || "").localeCompare(b.confirmed_at || b.requested_at || ""));
+    drawDeps();
   } catch (e) { box.innerHTML = '<div class="help" style="margin:0">Список залогов исполнителям сейчас не загрузился.</div>'; }
 }
+function drawDeps() {
+  const box = $("#deps"), man = ($("#dman") || {}).value || "", q = (($("#dq") || {}).value || "").toLowerCase();
+  const all = DEP.filter(r => !r.archived), arch = DEP.filter(r => r.archived);
+  const managers = [...new Set(DEP.map(r => r.manager))].sort();
+  const flt = a => a.filter(r => (!man || r.manager === man) && (!q || (r.executor + r.recipient + r.phone + r.about + r.comment).toLowerCase().includes(q)));
+  const dep = DEPARCH ? flt(arch) : flt(all);
+  const sum = dep.reduce((t, r) => t + (r.amount || 0), 0);
+  const row = r => `<tr${r.overdue && !r.archived ? ' style="background:#fff4f2"' : ""}><td style="white-space:nowrap">${esc(dmy(r.confirmed_at || r.requested_at))}${r.confirmed_at ? "" : ' <span class="mini">(касса не подтвердила)</span>'}<div><a class="mini" href="${esc(r.link)}" target="_blank" rel="noopener">просьба в группе</a></div></td>
+    <td class="amt">${r.amount ? rub(r.amount) : "—"}</td><td><span title="${esc(r.manager_tg)}">${esc(r.manager)}</span></td>
+    <td>${esc(r.executor || "—")}<div class="mini">${esc([r.recipient, r.phone ? "+" + r.phone : "", r.bank].filter(Boolean).join(" · "))}</div></td>
+    <td class="mini">${esc(r.about)}${r.comment ? `<div style="margin-top:4px;padding:3px 6px;background:#fff8dc;border-radius:4px;color:#333">💬 ${esc(r.comment)}${r.note_by ? ` <span style="color:#888">— ${esc(r.note_by)}</span>` : ""}</div>` : ""}</td>
+    <td>${r.days != null ? r.days + " дн." : ""}${r.overdue && !r.archived ? ' <span class="tag k-Не">просрочен</span>' : ""}</td>
+    <td style="white-space:nowrap"><button data-dep="note" data-id="${r.msg_id}">💬 Комментарий</button> <button data-dep="${r.archived ? "restore" : "arch"}" data-id="${r.msg_id}">${r.archived ? "Вернуть из архива" : "В архив (не возвратный)"}</button></td></tr>`;
+  box.innerHTML = `<h3 style="margin:0 0 6px;font-size:16px">${DEPARCH ? "Архив залогов (не возвратные)" : "Не вернувшиеся залоги исполнителям"}: ${dep.length} на ${rub(sum)}</h3>
+    <div class="mini" style="margin:0 0 8px">Залог закрывается сам, когда менеджер пишет в группе «Возврат залога» со ссылкой на просьбу или оплата приходит со ссылкой на залог. Если залог не возвратный — оставьте комментарий и уберите его в архив. Подробнее — вкладка «Исходящие».</div>
+    <div class="filt" style="margin-bottom:8px">Менеджер: <select id="dman"><option value="">все</option>${managers.map(m => `<option${m === man ? " selected" : ""}>${esc(m)}</option>`).join("")}</select>
+      <input id="dq" placeholder="Поиск: исполнитель, телефон, комментарий…" value="${esc(q)}" style="min-width:240px">
+      <label><input type="checkbox" id="darch"${DEPARCH ? " checked" : ""}> показать архив (${arch.length})</label></div>
+    ${dep.length ? `<table class="c"><thead><tr><th>Дата перевода</th><th>Сумма</th><th>Менеджер</th><th>Кому переводили</th><th>Работа / комментарий</th><th>Прошло</th><th></th></tr></thead><tbody>${dep.map(row).join("")}</tbody></table>` : '<div class="help" style="margin:0">Ничего нет.</div>'}`;
+  $("#dman").onchange = drawDeps; $("#darch").onchange = e => { DEPARCH = e.target.checked; drawDeps(); };
+  $("#dq").oninput = e => { drawDeps(); const i = $("#dq"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); };
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-dep]"); if (!b) return;
+  const id = b.dataset.id, r = DEP.find(x => String(x.msg_id) === id), act = b.dataset.dep;
+  try {
+    if (act === "note") { const c = prompt("Комментарий к залогу:", r.comment || ""); if (c === null) return; await jpost(BASE + `/payments/outgoing/api/${id}/note`, {comment: c, user: ensureUser()}); }
+    else if (act === "arch") { const c = prompt("Почему залог не возвратный? (комментарий обязателен)", r.comment || ""); if (!c) return; await jpost(BASE + `/payments/outgoing/api/${id}/note`, {comment: c, archived: true, user: ensureUser()}); toast("Залог убран в архив"); }
+    else if (act === "restore") { await jpost(BASE + `/payments/outgoing/api/${id}/note`, {archived: false, user: ensureUser()}); toast("Залог возвращён из архива"); }
+    await loadDeps();
+  } catch (err) { alert(err.message); }
+});
 loadDeps();
 </script>
 </body>

@@ -86,13 +86,13 @@ const stOf = r => r.overdue ? "overdue" : r.state;
 const STN = {requested: "запрошено, касса не подтвердила", sent: "отправлено", returned: "залог возвращён", overdue: "залог не возвращён"};
 function shown() {
   const st = $("#fst").value, k = $("#fkind").value, m = $("#fman").value, q = $("#fq").value.trim().toLowerCase();
-  return ROWS.filter(r => (st === "all" || (st === "open" ? (r.state !== "returned" && !(r.kind.startsWith("Оплата") && r.state === "sent")) : st === "overdue" ? r.overdue : r.state === st))
+  return ROWS.filter(r => (st === "all" || (st === "open" ? (!r.archived && r.state !== "returned" && !(r.kind.startsWith("Оплата") && r.state === "sent")) : st === "overdue" ? r.overdue : r.state === st))
     && (!k || r.kind === k) && (!m || r.manager === m)
     && (!q || [r.executor, r.recipient, r.phone, r.bank, r.about, r.manager].join(" ").toLowerCase().includes(q)));
 }
 function draw() {
   const L = shown(), sum = a => a.reduce((t, r) => t + (r.amount || 0), 0);
-  const dep = ROWS.filter(r => r.kind.startsWith("Залог") && r.state === "sent"), od = dep.filter(r => r.overdue), rq = ROWS.filter(r => r.state === "requested");
+  const dep = ROWS.filter(r => !r.archived && r.kind.startsWith("Залог") && r.state === "sent"), od = dep.filter(r => r.overdue), rq = ROWS.filter(r => r.state === "requested");
   const pay = ROWS.filter(r => r.kind.startsWith("Оплата") && r.state === "sent");
   $("#cards").innerHTML = `<div class="card"><b>${rub(sum(dep))}</b><span>залогов у исполнителей (${dep.length}), возврата нет</span></div>
     <div class="card"><b>${od.length}</b><span>залогов просрочено (> {{ overdue_days }} дн.) на ${rub(sum(od))}</span></div>

@@ -25,3 +25,16 @@ def test_ref_and_confirm():
     assert ref_msg_id("Возврат залога https://t.me/c/1356949772/17729") == 17729
     assert ref_msg_id("Возврат залога") is None
     assert is_confirm("✅") and is_confirm("Готово") and not is_confirm("✅ ну такое не хватает")
+
+
+def test_notes_archive(tmp_path):
+    import sqlite3
+    from app import cash_ui
+    c = sqlite3.connect(":memory:")
+    c.execute("CREATE TABLE zalogi_out (msg_id INTEGER PRIMARY KEY, requested_at TEXT, manager TEXT, kind TEXT, amount REAL, executor TEXT, phone TEXT, bank TEXT, recipient TEXT, about TEXT, text TEXT, confirmed_at TEXT, returned_msg_id INTEGER, returned_at TEXT, returned_amount REAL, loaded_at TEXT, returned_how TEXT)")
+    c.execute("CREATE TABLE tg_senders (name TEXT PRIMARY KEY, user_id INTEGER, phone TEXT, crm_name TEXT, seen_at TEXT)")
+    c.execute("INSERT INTO zalogi_out (msg_id, requested_at, manager, kind, amount, confirmed_at) VALUES (1, '2026-12-01T10:00:00+03:00', 'М', 'Залог исполнителю', 100, '2026-12-01T10:05:00+03:00')")
+    c.execute(cash_ui.NOTES_SCHEMA)
+    c.execute("INSERT INTO zalogi_notes (msg_id, comment, archived) VALUES (1, 'не возвратный', 1)")
+    r = cash_ui._out_rows(c)[0]
+    assert r["archived"] is True and r["comment"] == "не возвратный" and r["state"] == "sent"
