@@ -603,7 +603,7 @@ def deal_info(cl: SynergyClient, conn, ids: list[str], max_fetch: int = 40, forc
 
 @router.get("/payments/api/list")
 def api_list(request: Request, tab: str = "wait", q: str = "", receiver: str = "", status: str = "", since: str = "", until: str = "",
-             sort: str = "op_at", desc: int = 1, offset: int = 0, limit: int = 100, refresh: int = 0, filters: str = ""):
+             sort: str = "op_at", desc: int = 1, offset: int = 0, limit: int = 100, refresh: int = 0, filters: str = "", pid: str = ""):
     settings: Settings = request.app.state.settings
     conn = _db(settings)
     ensure_background(settings)
@@ -617,6 +617,8 @@ def api_list(request: Request, tab: str = "wait", q: str = "", receiver: str = "
     col = {"op_at": "op_at", "amount": "amount", "status": "status", "deal": "deal_number", "payer": "payer_name", "number": "number", "type": "direction", "receiver": "receiver_name"}.get(sort, "op_at")
     flt = _parse_filters(filters)
     w, p = _where(tab, q, receiver, status, since, until, flt)
+    if pid:   # один платёж по номеру (например, платёж ЦЗ из раздела «Централизованные» — в общем списке их нет)
+        w, p = "id = ?", [pid]
     rows = conn.execute(f"SELECT * FROM pay_cache WHERE {w} ORDER BY {col} {'DESC' if desc else 'ASC'}, id DESC LIMIT ? OFFSET ?", (*p, min(limit, 200), offset)).fetchall()
     total = _one(conn, f"SELECT COUNT(*) FROM pay_cache WHERE {w}", p)[0]
     counts = {}

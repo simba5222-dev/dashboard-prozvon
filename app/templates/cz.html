@@ -77,7 +77,7 @@ a.lnk{color:#1f55c9;text-decoration:none;font-size:12px}
       <div class="filt">Компания: <select id="payco"><option value="">все ЦЗ</option></select> Сделка: <select id="paylk"><option value="all">все</option><option value="no">не привязаны</option><option value="yes">привязаны</option></select>
         С: <input type="date" id="pays"> По: <input type="date" id="payu"> <input id="payq" placeholder="Назначение, документ 1С, сделка…" style="min-width:220px"></div>
       <div class="mini" id="payinfo" style="margin:0 0 8px"></div>
-      <table class="c"><thead><tr><th>Дата</th><th>Компания</th><th>Сумма</th><th>Документ 1С / счёт</th><th>Сделка</th><th>Назначение</th></tr></thead><tbody id="payrows"></tbody></table>
+      <table class="c"><thead><tr><th>Дата</th><th>Компания</th><th>Сумма</th><th>Документ 1С / счёт</th><th>Сделка</th><th>Назначение</th><th></th></tr></thead><tbody id="payrows"></tbody></table>
     </div>
   </div>
 </div></div>
@@ -147,7 +147,7 @@ async function loadPay() {
   const p = new URLSearchParams({inn: $("#payco").value, linked: $("#paylk").value, q: $("#payq").value, since: $("#pays").value, until: $("#payu").value});
   const d = await jget(BASE + "/payments/cz/api/payments?" + p);
   $("#payinfo").textContent = `Платежей: ${d.total}${d.total > d.rows.length ? ` (показано ${d.rows.length})` : ""} · на ${rub(d.sum_amount)} · не привязано к сделкам ${rub(d.sum_unlinked)}`;
-  $("#payrows").innerHTML = d.rows.map(r => `<tr><td style="white-space:nowrap">${d10(r.op_at)}</td><td>${esc(r.payer_name)}<div class="mini">${esc(r.payer_inn)}</div></td><td class="amt">${rub(r.amount)}</td><td class="mini">${esc(r.doc1c || "")}${r.invoice_number ? `<div>счёт ${esc(r.invoice_number)}</div>` : ""}</td><td>${r.deal_number ? "№" + r.deal_number : '<span class="mini">не привязан</span>'}</td><td class="mini">${esc(r.purpose)}</td></tr>`).join("") || '<tr><td colspan="6">Нет платежей по фильтру.</td></tr>';
+  $("#payrows").innerHTML = d.rows.map(r => `<tr><td style="white-space:nowrap">${d10(r.op_at)}</td><td>${esc(r.payer_name)}<div class="mini">${esc(r.payer_inn)}</div></td><td class="amt">${rub(r.amount)}</td><td class="mini">${esc(r.doc1c || "")}${r.invoice_number ? `<div>счёт ${esc(r.invoice_number)}</div>` : ""}</td><td>${r.deal_number ? "№" + r.deal_number : '<span class="mini">не привязан</span>'}</td><td class="mini">${esc(r.purpose)}</td><td>${r.deal_number ? "" : `<a class="btn pr" style="text-decoration:none;display:inline-block" href="${BASE}/payments?pid=${encodeURIComponent(r.id)}">Разнести</a>`}</td></tr>`).join("") || '<tr><td colspan="7">Нет платежей по фильтру.</td></tr>';
 }
 ["invco", "invst", "invs", "invu"].forEach(i => $("#" + i).onchange = loadInv); $("#invq").oninput = () => { clearTimeout(loadInv.t); loadInv.t = setTimeout(loadInv, 300); };
 ["payco", "paylk", "pays", "payu"].forEach(i => $("#" + i).onchange = loadPay); $("#payq").oninput = () => { clearTimeout(loadPay.t); loadPay.t = setTimeout(loadPay, 300); };

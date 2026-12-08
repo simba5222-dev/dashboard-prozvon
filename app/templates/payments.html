@@ -446,7 +446,13 @@ $("#who").onclick = () => askUser(true);
 $("#all-chk").onchange = e => document.querySelectorAll("#rows .chk input").forEach(c => c.checked = e.target.checked);
 document.addEventListener("keydown", e => { if (e.key === "Escape") { closeModal(); closeDrawer(); } });
 $("#who").textContent = user() || "Ваше имя";
-load();
+const PID = new URLSearchParams(location.search).get("pid");
+if (PID) {   // переход из раздела «Централизованные»: открыть окно разноски нужного платежа
+  (async () => {
+    try { const j = await jget(api("/list?" + new URLSearchParams({tab: "all", pid: PID}))); S.rows = j.rows; S.total = j.total; render();
+      if (j.rows[0]) openDrawer(PID); else toast("Платёж не найден", true); } catch (e) { toast("Не удалось открыть платёж: " + e.message, true); }
+  })();
+} else load();
 setInterval(() => { if (!CUR && !$("#modal").classList.contains("open")) load(); }, 90000);
 </script>
 <script>
