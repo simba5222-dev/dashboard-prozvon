@@ -966,12 +966,16 @@ def heard_checks(conn: sqlite3.Connection, since: str, until: str | None = None,
         item["known"] = json.loads(item.get("known") or "[]")
         item["missing"] = json.loads(item.get("missing") or "[]")
         item["label"] = VERDICT_LABEL.get(item.get("verdict"), item.get("verdict"))
-        item["card_touched"] = _card_touched_after(
-            conn, item.get("phone10"), item.get("vats_login"), item.get("started_at"))
         rows.append(item)
     rows.sort(key=lambda item: (order.get(item.get("verdict"), 9),
                                 item.get("started_at") or ""), reverse=False)
-    return rows[:limit]
+    rows = rows[:limit]
+    # Дорогой поиск по правкам — только для строк, которые уйдут на экран:
+    # раньше он шёл для каждой из тысяч (53 с на странице, 09.12.2026).
+    for item in rows:
+        item["card_touched"] = _card_touched_after(
+            conn, item.get("phone10"), item.get("vats_login"), item.get("started_at"))
+    return rows
 
 
 def heard_summary(rows: list[dict[str, Any]]) -> dict[str, int]:

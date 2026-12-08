@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS activities (
     is_demo       INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_activities_day ON activities (local_date, vats_login);
+CREATE INDEX IF NOT EXISTS idx_activities_entity ON activities (entity_id, vats_login, created_at);
 
 -- Заявки, отданные в подбор техники. Момент передачи берётся из ленты: его
 -- делает менеджер отдела продаж, меняя этап на «Нужен Подбор». С этой
