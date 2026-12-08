@@ -84,7 +84,7 @@ async def fetch(since: datetime) -> tuple[list[dict], dict]:
 OUT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS zalogi_out (
   msg_id INTEGER PRIMARY KEY, requested_at TEXT, manager TEXT, kind TEXT, amount REAL, executor TEXT, phone TEXT, bank TEXT, recipient TEXT,
-  about TEXT, text TEXT, confirmed_at TEXT, returned_msg_id INTEGER, returned_at TEXT, returned_amount REAL, loaded_at TEXT
+  about TEXT, text TEXT, confirmed_at TEXT, returned_msg_id INTEGER, returned_at TEXT, returned_amount REAL, loaded_at TEXT, returned_how TEXT
 );
 """
 
@@ -94,6 +94,10 @@ def save_outgoing(conn: sqlite3.Connection, msgs: list[dict], now: str) -> int:
     sys.path.insert(0, str(ROOT))
     from app.cash_out import is_confirm, parse_request, ref_msg_id
     conn.executescript(OUT_SCHEMA)
+    try:
+        conn.execute("ALTER TABLE zalogi_out ADD COLUMN returned_how TEXT")
+    except sqlite3.OperationalError:     # колонка уже есть
+        pass
     confirm = {}
     for m in msgs:
         if m["reply_to"] and m["from"].lower().startswith(CASHIER) and is_confirm(m["text"]):
@@ -118,7 +122,16 @@ def save_outgoing(conn: sqlite3.Connection, msgs: list[dict], now: str) -> int:
     for mid, at, amt, purpose in conn.execute("SELECT msg_id, received_at, amount, purpose FROM zalogi_cash WHERE purpose LIKE '%t.me/c/%'").fetchall():
         ref = ref_msg_id(purpose)
         if ref and re.match(r"\s*возврат", purpose, re.I):
-            conn.execute("UPDATE zalogi_out SET returned_msg_id=?, returned_at=?, returned_amount=? WHERE msg_id=?", (mid, at, amt, ref))
+            conn.execute("UPDATE zalogi_out SET returned_msg_id=?, returned_at=?, returned_amount=?, returned_how='по ссылке' WHERE msg_id=?", (mid, at, amt, ref))
+    # возврат без ссылки («Возврат залога за 2 смены …»): закрываем залог, только если он ровно один — та же сумма, тот же менеджер, отправлен раньше
+    used = {r[0] for r in conn.execute("SELECT returned_msg_id FROM zalogi_out WHERE returned_msg_id IS NOT NULL")}
+    for mid, at, amt, mgr in conn.execute("SELECT msg_id, received_at, amount, manager FROM zalogi_cash WHERE op_type = 'Возврат залога' AND purpose NOT LIKE '%t.me/c/%' ORDER BY received_at").fetchall():
+        if mid in used:
+            continue
+        cand = conn.execute("""SELECT msg_id FROM zalogi_out WHERE kind LIKE 'Залог%' AND confirmed_at IS NOT NULL AND confirmed_at < ? AND returned_at IS NULL
+                               AND amount = ? AND manager = ?""", (at, amt, mgr)).fetchall()
+        if len(cand) == 1:
+            conn.execute("UPDATE zalogi_out SET returned_msg_id=?, returned_at=?, returned_amount=?, returned_how='по сумме и менеджеру' WHERE msg_id=?", (mid, at, amt, cand[0][0]))
     return n
 
 

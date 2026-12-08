@@ -63,6 +63,7 @@ table.c tr:nth-child(even) td{background:var(--zebra)}
     {% if mode == 'off' %}<div class="off"><b>Привязка наличных выключена.</b> Список виден, но привязать приход к сделке сейчас нельзя.</div>{% endif %}
     <p class="help"><span class="tag k-Оплата">Оплата</span> привязывается к сделке как обычный платёж. <span class="tag k-Залог">Залог</span> привязывается так же, но со статусом ЗАЛОГ: в «Сумму платежей» сделки не входит, пока его не зачтут в оплату. <span class="tag k-Дельта">Дельта</span> привязывается к сделке, а в самой сделке добавляется приход на сумму «Часы З × Ставка З» (числа берутся из сделки в CRM); сама дельта в «Сумму платежей» не входит. «Возврат залога» к сделке не привязывается. Приходы берутся из группы «ЗАЛОГИ 2.0» (в группу ничего не пишется) с <span id="since"></span>, список пополняется сам каждые 10 минут. Если менеджер не пояснил приход, выберите признак вручную. Приход, который уже учтён раньше, нажмите «Пропустить».</p>
     <div class="cards" id="cards"></div>
+    <div id="deps" style="margin:0 0 18px"></div>
     <div class="filt">Показывать: <select id="fst"><option value="all">все</option><option value="new" selected>непривязанные</option><option value="bound">привязанные</option><option value="skipped">пропущенные</option></select> С даты: <input type="date" id="fsince"></div>
     <table class="c"><thead><tr><th>Дата</th><th>Сумма</th><th>Признак</th><th>Менеджер</th><th>Пояснение</th><th>Заказчик / исполнитель</th><th>Состояние</th><th>Действия</th></tr></thead><tbody id="rows"><tr><td colspan="8">Загрузка…</td></tr></tbody></table>
     <div class="mini" id="info" style="margin-top:8px"></div>
@@ -187,6 +188,27 @@ async function confirmBind() {
 }
 $("#ov").onclick = e => { if (e.target.id === "ov") $("#ov").classList.remove("open"); };
 load().catch(e => toast(e.message, true));
+
+// ── не вернувшиеся залоги исполнителям (из просьб менеджеров в группе; закрываются, когда менеджер пишет «Возврат залога») ──
+async function loadDeps() {
+  const box = $("#deps");
+  try {
+    const d = await jget(BASE + "/payments/outgoing/api/rows");
+    const dep = (d.rows || []).filter(r => r.kind.startsWith("Залог") && r.state === "sent").sort((a, b) => (a.confirmed_at || "").localeCompare(b.confirmed_at || ""));
+    const wait = (d.rows || []).filter(r => r.kind.startsWith("Залог") && r.state === "requested");
+    const sum = dep.reduce((t, r) => t + (r.amount || 0), 0);
+    const dmy = s => { const x = (s || "").slice(0, 16); return x ? x.slice(8, 10) + "." + x.slice(5, 7) + "." + x.slice(2, 4) + " " + x.slice(11) : ""; };
+    if (!dep.length && !wait.length) { box.innerHTML = '<div class="help" style="margin:0">Не вернувшихся залогов исполнителям нет.</div>'; return; }
+    box.innerHTML = `<h3 style="margin:0 0 6px;font-size:16px">Не вернувшиеся залоги исполнителям: ${dep.length} на ${rub(sum)}</h3>
+      <div class="mini" style="margin:0 0 8px">Залог закрывается сам, когда менеджер пишет в группе «Возврат залога» со ссылкой на просьбу (или без ссылки, если сумма и менеджер совпали ровно с одним залогом). Подробнее и история — во вкладке «Исходящие».${wait.length ? ` Ещё ${wait.length} просьб на залог, где касса не подтвердила отправку.` : ""}</div>
+      ${dep.length ? `<table class="c"><thead><tr><th>Дата перевода</th><th>Сумма</th><th>Менеджер</th><th>Кому переводили</th><th>Работа</th><th>Прошло</th></tr></thead><tbody>` + dep.map(r =>
+        `<tr${r.overdue ? ' style="background:#fff4f2"' : ""}><td style="white-space:nowrap">${esc(dmy(r.confirmed_at))}<div><a class="mini" href="${esc(r.link)}" target="_blank" rel="noopener">просьба в группе</a></div></td>
+        <td class="amt">${r.amount ? rub(r.amount) : "—"}</td><td><span title="${esc(r.manager_tg)}">${esc(r.manager)}</span></td>
+        <td>${esc(r.executor || "—")}<div class="mini">${esc([r.recipient, r.phone ? "+" + r.phone : "", r.bank].filter(Boolean).join(" · "))}</div></td>
+        <td class="mini">${esc(r.about)}</td><td>${r.days != null ? r.days + " дн." : ""}${r.overdue ? ' <span class="tag k-Не">просрочен</span>' : ""}</td></tr>`).join("") + "</tbody></table>" : ""}`;
+  } catch (e) { box.innerHTML = '<div class="help" style="margin:0">Список залогов исполнителям сейчас не загрузился.</div>'; }
+}
+loadDeps();
 </script>
 </body>
 </html>

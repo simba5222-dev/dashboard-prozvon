@@ -21,8 +21,12 @@ def main() -> int:
     conn.execute("CREATE TABLE IF NOT EXISTS tg_senders (name TEXT PRIMARY KEY, user_id INTEGER, phone TEXT, crm_name TEXT, seen_at TEXT)")
     conn.execute("""CREATE TABLE IF NOT EXISTS zalogi_out (
       msg_id INTEGER PRIMARY KEY, requested_at TEXT, manager TEXT, kind TEXT, amount REAL, executor TEXT, phone TEXT, bank TEXT, recipient TEXT,
-      about TEXT, text TEXT, confirmed_at TEXT, returned_msg_id INTEGER, returned_at TEXT, returned_amount REAL, loaded_at TEXT)""")
-    ocols = ["msg_id", "requested_at", "manager", "kind", "amount", "executor", "phone", "bank", "recipient", "about", "text", "confirmed_at", "returned_msg_id", "returned_at", "returned_amount", "loaded_at"]
+      about TEXT, text TEXT, confirmed_at TEXT, returned_msg_id INTEGER, returned_at TEXT, returned_amount REAL, loaded_at TEXT, returned_how TEXT)""")
+    try:
+        conn.execute("ALTER TABLE zalogi_out ADD COLUMN returned_how TEXT")
+    except sqlite3.OperationalError:
+        pass
+    ocols = ["msg_id", "requested_at", "manager", "kind", "amount", "executor", "phone", "bank", "recipient", "about", "text", "confirmed_at", "returned_msg_id", "returned_at", "returned_amount", "loaded_at", "returned_how"]
     for r in data.get("zalogi_out", []):
         conn.execute(f"INSERT OR REPLACE INTO zalogi_out ({','.join(ocols)}) VALUES ({','.join('?' * len(ocols))})", [r.get(c) for c in ocols])
     cols = ["msg_id", "received_at", "amount", "kind", "way", "cashier", "text", "manager", "replied_at", "purpose", "op_type", "customer", "executor", "pay_way", "loaded_at"]
