@@ -99,6 +99,9 @@ CREATE TABLE IF NOT EXISTS pay_cache (
     purpose TEXT, description TEXT, doc1c TEXT, deal_id TEXT, deal_number INTEGER, deal_name TEXT, deal_stage TEXT, deal_amount REAL,
     payer_id TEXT, payer_name TEXT, payer_inn TEXT, receiver_name TEXT, receiver_bank TEXT);
 CREATE TABLE IF NOT EXISTS pay_meta (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS cz_companies (
+  inn TEXT PRIMARY KEY, name TEXT NOT NULL, full_name TEXT DEFAULT '', spb REAL, rop REAL, msk REAL, date_from TEXT, date_to TEXT,
+  comment TEXT DEFAULT '', active INTEGER DEFAULT 1, added_by TEXT DEFAULT '', added_at TEXT, changed_by TEXT DEFAULT '', changed_at TEXT);
 CREATE TABLE IF NOT EXISTS pay_post (id INTEGER PRIMARY KEY AUTOINCREMENT, created TEXT NOT NULL, pid TEXT, payload TEXT NOT NULL, done INTEGER DEFAULT 0, error TEXT);
 CREATE TABLE IF NOT EXISTS pay_allocations (
     id INTEGER PRIMARY KEY AUTOINCREMENT, grp TEXT NOT NULL, ts TEXT NOT NULL, user TEXT, action TEXT NOT NULL, payment_id TEXT NOT NULL,
@@ -176,6 +179,11 @@ def _db(settings: Settings):
     conn.commit()
     # LIKE в SQLite не различает регистр только у латиницы: «барьер» не находил «БАРЬЕР». Поиск идёт через ulower().
     conn.create_function("ulower", 1, lambda v: v.lower() if isinstance(v, str) else v)
+    try:
+        from app.cz_ui import _ensure as _cz_seed   # список ЦЗ: при первом запуске переносится из data/cz_list.json
+        _cz_seed(conn)
+    except Exception:   # noqa: BLE001
+        logger.exception("список ЦЗ не подготовлен")
     return conn
 
 
@@ -527,8 +535,11 @@ def _flt_sql(flt: dict, skip: str | None = None) -> tuple[list[str], list]:
     return w, p
 
 
+CZ_EXCLUDE = "(payer_inn IS NULL OR payer_inn NOT IN (SELECT inn FROM cz_companies WHERE active = 1))"   # централизованные заказчики ведутся в своём разделе
+
+
 def _where(tab: str, q: str, receiver: str, status: str, since: str, until: str, flt: dict | None = None, skip: str | None = None) -> tuple[str, list]:
-    w, p = ["1=1"], []
+    w, p = [CZ_EXCLUDE], []
     fw, fp = _flt_sql(flt or {}, skip)
     w += fw; p += fp
     if tab == "wait":
@@ -797,7 +808,7 @@ INV_COLS_FILTER = {
 
 
 def _inv_where(tab: str, q: str, flt: dict, skip: str | None = None) -> tuple[str, list]:
-    w, p = ["1=1"], []
+    w, p = [CZ_EXCLUDE], []
     if tab == "unpaid":
         w.append("status != 'paid'")
     elif tab == "paid":
