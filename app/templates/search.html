@@ -49,6 +49,7 @@
         <div class="num"><b>{{ p.calls.outgoing or 0 }}</b><span>исходящих</span></div>
         <div class="num"><b>{{ p.calls.incoming or 0 }}</b><span>входящих</span></div>
         <div class="num"><b>{{ p.calls.talked or 0 }}</b><span>состоявшихся</span></div>
+        <div class="num"><b>{{ p.acts.added or 0 }}</b><span>добавил транспорта</span></div>
         <div class="num"><b>{{ p.acts.cards or 0 }}</b><span>карточек тронул</span></div>
         <div class="num"><b>{{ p.acts.by_hand or 0 }}</b><span>правок руками</span></div>
       </div>
@@ -65,7 +66,39 @@
 
 <div class="card">
   <div class="card-head">
-    <h2>Что занесли, по типам</h2>
+    <h2>Что занесли в базу: новые карточки по типам техники</h2>
+    <span class="sub">добавлено за период: {{ added.total }}</span>
+  </div>
+  <div class="card-body scroll">
+    {% if not added.total %}
+      <p class="dim" style="margin:0">За этот период новых карточек транспорта никто не добавил.</p>
+    {% else %}
+    <table style="max-width:560px;margin-bottom:18px">
+      <tr><th>Тип техники</th><th class="num">Добавлено карточек</th><th class="num">Поставщиков</th></tr>
+      {% for s in added.summary %}
+      <tr><td><b>{{ s.type_name }}</b></td><td class="num">{{ s.count }}</td><td class="num">{{ s.suppliers or '—' }}</td></tr>
+      {% endfor %}
+      <tr><td><b>Всего</b></td><td class="num"><b>{{ added.total }}</b></td><td></td></tr>
+    </table>
+    <table>
+      <tr><th>Когда</th><th>Менеджер</th><th>Тип техники</th><th>Карточка</th><th>Поставщик</th></tr>
+      {% for r in added.cards %}
+      <tr>
+        <td class="mono" style="white-space:nowrap">{{ (r.created_at or '')[:16].replace('T', ' ') }}</td>
+        <td>{{ r.display_name or r.vats_login }}</td>
+        <td>{{ r.type_name or '—' }}</td>
+        <td>{{ r.card_name or r.entity_title or r.entity_id }}</td>
+        <td>{{ r.contact_name or '—' }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <h2>Что правили в существующих карточках</h2>
     <span class="sub">каждая карточка транспорта, которую за период правил поисковик руками</span>
   </div>
   <div class="card-body scroll">

@@ -756,7 +756,9 @@ def search_day(conn: sqlite3.Connection, since: str, until: str | None = None,
             """SELECT COUNT(*) total,
                       SUM(CASE WHEN scenario = '' THEN 1 ELSE 0 END) by_hand,
                       COUNT(DISTINCT CASE WHEN scenario = '' AND entity_type = 'Transport'
-                                          THEN entity_id END) cards
+                                          THEN entity_id END) cards,
+                      COUNT(DISTINCT CASE WHEN scenario = '' AND entity_type = 'Transport'
+                                          AND action = 'create' THEN entity_id END) added
                  FROM activities WHERE local_date BETWEEN ? AND ? AND vats_login = ?""",
             (since, until, person["vats_login"]),
         ).fetchone()
@@ -803,6 +805,46 @@ def search_feed(conn: sqlite3.Connection, since: str, until: str | None = None,
         params + [limit],
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+def search_added(conn: sqlite3.Connection, since: str, until: str | None = None,
+                 dept: str = "поиск", vats_login: str | None = None) -> dict[str, Any]:
+    """Что менеджер поиска ДОБАВИЛ в базу транспорта: новые карточки, по типам техники.
+
+    Владелец 09.12.2026: «хочу видеть, что он занёс». Правки существующих
+    карточек — отдельная таблица (`search_by_type`); здесь только созданные
+    руками карточки (`action = 'create'`, не сценарий).
+    """
+    until = until or since
+    where = ["a.entity_type = 'Transport'", "a.scenario = ''", "a.action = 'create'",
+             "a.local_date BETWEEN ? AND ?"]
+    params: list[Any] = [since, until]
+    if vats_login:
+        where.append("a.vats_login = ?")
+        params.append(vats_login)
+    else:
+        where.append("a.vats_login IN (SELECT vats_login FROM managers WHERE dept = ?)")
+        params.append(dept)
+    rows = conn.execute(
+        f"""SELECT a.vats_login, a.entity_id, a.entity_title, MIN(a.created_at) created_at,
+                  m.display_name, t.type_name, t.name AS card_name, t.contact_name, t.contact_id
+             FROM activities a
+             LEFT JOIN transport_cards t ON t.id = a.entity_id
+             LEFT JOIN managers m ON m.vats_login = a.vats_login
+            WHERE {' AND '.join(where)}
+            GROUP BY a.vats_login, a.entity_id
+            ORDER BY created_at DESC""", params).fetchall()
+    cards = [dict(r) for r in rows]
+    by_type: dict[str, dict[str, Any]] = {}
+    for c in cards:
+        name = c.get("type_name") or "тип не указан"
+        slot = by_type.setdefault(name, {"type_name": name, "count": 0, "suppliers": set()})
+        slot["count"] += 1
+        if c.get("contact_name"):
+            slot["suppliers"].add(c["contact_name"])
+    summary = sorted(({"type_name": s["type_name"], "count": s["count"], "suppliers": len(s["suppliers"])}
+                      for s in by_type.values()), key=lambda s: -s["count"])
+    return {"cards": cards, "summary": summary, "total": len(cards)}
 
 
 def search_by_type(conn: sqlite3.Connection, since: str, until: str | None = None,

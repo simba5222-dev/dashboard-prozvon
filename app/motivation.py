@@ -42,7 +42,8 @@ GROUPS = {
         ("1. Звонки", [("out", "Исходящих", "sum", ""), ("talk", "Разговоров от 20 с", "sum", "")]),
         ("2. Заявки", [("orders", "Заявок создано", "sum", ""), ("orders_won", "Из них дошло до сделки", "sum", "")]),
         ("3. Задачи", [("tasks", "Задач поставлено", "sum", ""), ("tasks_done", "Задач выполнено", "sum", "")]),
-        ("4. База исполнителей", [("saved_pct", "Названная техника уже в базе, %", "ratio:saved:checked", "%")]),
+        ("4. База исполнителей", [("added", "Добавил транспорта (новых карточек)", "sum", ""),
+                                  ("saved_pct", "Названная техника уже в базе, %", "ratio:saved:checked", "%")]),
         ("6. Сделки, где он соисполнитель", [("co_deals", "Сделок с его участием", "sum", ""), ("co_done", "Из них завершено", "sum", ""),
                                              ("co_sum", "Сумма таких сделок, ₽", "sum", "₽")]),
         ("5. Качество разговора (0–2)", [("sk_price", "Узнал цену", "avg:sk_price", ""), ("sk_availability", "Спросил, есть ли свободная", "avg:sk_availability", ""),
@@ -159,6 +160,10 @@ def daily(conn: sqlite3.Connection, login: str, kind: str, since: date) -> dict[
         for d in D:
             D[d]["bonus"] = D[d].get("delta", 0) * BONUS_RATE
     else:
+        for r in conn.execute("""SELECT local_date d, COUNT(DISTINCT entity_id) n FROM activities
+                                  WHERE vats_login=? AND local_date>=? AND entity_type='Transport'
+                                    AND action='create' AND scenario='' GROUP BY local_date""", (login, s)):
+            D[date.fromisoformat(r["d"])]["added"] += r["n"]
         for x in _co_deals(login):        # сделки, где он соисполнитель, — по дате создания сделки
             if x.get("created", "") >= s:
                 d = date.fromisoformat(x["created"])

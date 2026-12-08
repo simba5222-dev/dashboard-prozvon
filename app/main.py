@@ -32,7 +32,8 @@ from fastapi.responses import FileResponse, RedirectResponse
 
 from app.stats import _parsed_analysis as parsed_analysis  # noqa: E402
 from app.transport_report import added_cards as transport_added_cards  # noqa: E402
-from app.stats import (  # noqa: F401
+from app.stats import (
+    search_added,
     search_day, search_feed, search_tasks, search_by_type, heard_checks, heard_summary,
     heard_problems, search_cold_suppliers,
     sales_search_rows, sales_search_by_order, sales_search_by_manager,
@@ -599,6 +600,7 @@ async def search_page(request: Request, day: str | None = None,
         "people": search_day(conn, since, until, threshold_sec=settings.talk_threshold_sec),
         "feed": search_feed(conn, since, until, who),
         "by_type": search_by_type(conn, since, until),
+        "added": search_added(conn, since, until),
         "tasks": search_tasks(conn),
         "heard": heard,
         "heard_total": heard_summary(heard),
