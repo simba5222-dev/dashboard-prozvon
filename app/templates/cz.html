@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Централизованные заказчики</title>
+<style>{% include '_pay_style.html' %}
+.cashwrap{padding:18px 22px}
+.cards{display:flex;gap:14px;flex-wrap:wrap;margin:0 0 14px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 18px;min-width:170px}
+.card b{display:block;font-size:22px;color:var(--money)}
+.card span{color:var(--ink2);font-size:13px}
+.filt{display:flex;gap:10px;align-items:center;margin:0 0 12px;font-size:14px;flex-wrap:wrap}
+.filt select,.filt input{padding:6px 10px;border:1px solid var(--line);border-radius:8px;font:inherit}
+.off{background:#ffe3e3;border:1px solid #f1b3b3;color:#8a1c14;border-radius:12px;padding:12px 16px;margin:0 0 14px;font-size:14px}
+.help{color:var(--ink2);font-size:13px;margin:0 0 14px;max-width:1000px;line-height:1.5}
+table.c{border-collapse:collapse;width:100%;background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+table.c th,table.c td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);font-size:14px;vertical-align:top}
+table.c th{background:#f5f6f8;color:var(--ink2);font-weight:600;font-size:13px}
+table.c tr:nth-child(even) td{background:var(--zebra)}
+.amt{text-align:right;white-space:nowrap;font-weight:700;color:var(--money)}
+.tag{display:inline-block;padding:2px 9px;border-radius:10px;font-size:12px;font-weight:700;white-space:nowrap}
+.k-Оплата{background:#e3f4e1;color:#1e7b1e}.k-Залог{background:#fff0d6;color:#a35c00}.k-Дельта{background:#e1ecff;color:#1f55c9}.k-Возврат{background:#eee;color:#555}.k-Не{background:#ffe3e3;color:#b3261e}
+.st-skipped{background:#eee;color:#777}.st-new{background:#f1f3f6;color:#555}.st-binding,.st-partial{background:#fff3dc;color:#a35c00}.st-bound{background:#e3f4e1;color:#1e7b1e}
+.acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.acts button,.acts select{padding:6px 11px;border-radius:8px;border:1px solid var(--line);background:#fff;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
+.acts button.p{background:var(--ink);color:#fff;border-color:var(--ink)}
+.acts button:hover{filter:brightness(.96)}
+.mini{font-size:12px;color:var(--ink2)}
+.ov{position:fixed;inset:0;background:rgba(20,24,32,.45);display:none;align-items:flex-start;justify-content:center;padding:4vh 16px;z-index:40;overflow:auto}
+.ov.open{display:flex}
+.dlg{background:#fff;border-radius:14px;width:min(920px,100%);padding:20px 22px;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.dlg h2{margin:0 0 4px;font-size:19px}
+.dlg .sub{color:var(--ink2);font-size:13px;margin:0 0 12px}
+.find{display:flex;gap:8px;margin:0 0 10px}
+.find input{flex:1;padding:9px 12px;border:1px solid var(--line);border-radius:9px;font:inherit}
+.btn{padding:9px 16px;border-radius:9px;border:1px solid var(--line);background:#fff;font:inherit;cursor:pointer}
+.btn.pr{background:var(--ink);color:#fff;border-color:var(--ink)}
+.btn[disabled]{opacity:.5;cursor:default}
+.deal{border:1px solid var(--line);border-radius:11px;padding:10px 14px;margin:0 0 8px;cursor:pointer;display:flex;justify-content:space-between;gap:12px}
+.deal:hover{border-color:#9aa6b8}.deal.sel{border-color:var(--ink);background:#f4f6fb}
+.deal .t{font-weight:700}.deal .m{color:var(--ink2);font-size:13px;margin-top:2px}.deal .n{text-align:right;white-space:nowrap}
+.tagc{display:inline-block;padding:1px 8px;border-radius:9px;font-size:12px;font-weight:700;margin-left:6px}.tagc.ok{background:#e3f4e1;color:#1e7b1e}.tagc.no{background:#fff0d6;color:#a35c00}
+.opt{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:0 0 10px;font-size:13px;color:var(--ink2)}
+.warnbox{background:#fff0d6;border:1px solid #f1d49a;color:#7a4b00;border-radius:10px;padding:10px 14px;margin:8px 0 0;font-size:13px}
+.res{background:#f4f9f3;border:1px solid #cfe5cc;border-radius:12px;padding:14px 16px;margin:12px 0 0;font-size:14px;line-height:1.5}
+.foot{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+.st-requested{background:#ffe9c9;color:#8a5200}.st-sent{background:#e1ecff;color:#1f55c9}.st-returned{background:#e3f4e1;color:#1e7b1e}.st-overdue{background:#ffe3e3;color:#8a1c14}
+tr.od td{background:#fff4f2 !important}
+a.lnk{color:#1f55c9;text-decoration:none;font-size:12px}
+.tabs{display:flex;gap:8px;margin:0 0 14px}.tabs button{padding:8px 16px;border-radius:9px;border:1px solid var(--line);background:#fff;font:inherit;cursor:pointer}.tabs button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px}.grid label{font-size:13px;color:var(--ink2);display:block}.grid input,.grid textarea{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit}
+.off-row td{opacity:.5}
+</style>
+</head>
+<body>
+{{ shadow_banner()|safe }}
+<div class="nav"><div class="logo">ТЕХНО<small>РЕСУРС</small></div><a class="on" href="#">Финансы</a><span class="sp"></span></div>
+<div class="page"><div class="panel">
+  <div class="bar"><div class="sections"><a href="{{ base }}/payments">Платежи</a><a href="{{ base }}/payments/invoices">Счета</a><a href="{{ base }}/payments/cash">Наличные</a><a href="{{ base }}/payments/outgoing">Исходящие</a><a class="on" href="{{ base }}/payments/cz">Централизованные</a></div></div>
+  <div class="cashwrap">
+    <p class="help">Список централизованных заказчиков (ЦЗ) ведётся здесь, по ИНН. Счета и платежи этих компаний собраны во вкладках ниже. Страница ничего не пишет в CRM. Убранная компания остаётся в списке серой — её можно вернуть.</p>
+    <div class="cards" id="cards"></div>
+    <div class="tabs"><button data-t="co" class="on">Компании</button><button data-t="inv">Счета</button><button data-t="pay">Платежи</button></div>
+    <div id="v-co">
+      <div class="filt"><input id="coq" placeholder="Поиск: название, ИНН…" style="min-width:260px"><label><input type="checkbox" id="coall"> показать убранные</label><button class="btn pr" id="coadd">+ Добавить компанию</button></div>
+      <table class="c"><thead><tr><th>Компания</th><th>ИНН</th><th>Ставки СПб / РОП / МСК</th><th>Счета (неоплачено)</th><th>Платежи</th><th>Комментарий</th><th></th></tr></thead><tbody id="corows"></tbody></table>
+    </div>
+    <div id="v-inv" style="display:none">
+      <div class="filt">Компания: <select id="invco"><option value="">все ЦЗ</option></select> Статус: <select id="invst"><option value="all">все</option><option value="unpaid" selected>не оплачены</option><option value="paid">оплачены</option></select>
+        С: <input type="date" id="invs"> По: <input type="date" id="invu"> <input id="invq" placeholder="Номер, сделка, менеджер…" style="min-width:220px"></div>
+      <div class="mini" id="invinfo" style="margin:0 0 8px"></div>
+      <table class="c"><thead><tr><th>Дата</th><th>Номер</th><th>Компания</th><th>Сумма</th><th>Остаток</th><th>Статус</th><th>Сделка</th><th>Менеджер</th><th>Назначение</th></tr></thead><tbody id="invrows"></tbody></table>
+    </div>
+    <div id="v-pay" style="display:none">
+      <div class="filt">Компания: <select id="payco"><option value="">все ЦЗ</option></select> Сделка: <select id="paylk"><option value="all">все</option><option value="no">не привязаны</option><option value="yes">привязаны</option></select>
+        С: <input type="date" id="pays"> По: <input type="date" id="payu"> <input id="payq" placeholder="Назначение, документ 1С, сделка…" style="min-width:220px"></div>
+      <div class="mini" id="payinfo" style="margin:0 0 8px"></div>
+      <table class="c"><thead><tr><th>Дата</th><th>Компания</th><th>Сумма</th><th>Документ 1С / счёт</th><th>Сделка</th><th>Назначение</th></tr></thead><tbody id="payrows"></tbody></table>
+    </div>
+  </div>
+</div></div>
+<div class="ov" id="ov"><div class="dlg" style="width:min(640px,100%)"><h2 id="dt">Компания</h2><div class="sub">ИНН — по нему счета и платежи попадают в раздел.</div>
+  <div class="grid"><label>Название (как в 1С)<input id="f_name"></label><label>ИНН<input id="f_inn" inputmode="numeric"></label>
+    <label>Полное название<input id="f_full"></label><label>Ставка СПб, %<input id="f_spb" placeholder="20"></label>
+    <label>Ставка РОП, %<input id="f_rop" placeholder="10"></label><label>Ставка МСК, %<input id="f_msk"></label></div>
+  <label style="display:block;margin-top:10px;font-size:13px;color:var(--ink2)">Комментарий<textarea id="f_cm" rows="3" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit"></textarea></label>
+  <div class="foot"><button class="btn" id="fx">Отмена</button><button class="btn pr" id="fs">Сохранить</button></div></div></div>
+<script>
+const BASE = "{{ base }}";
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const rub = n => (Math.round(Number(n || 0) * 100) / 100).toLocaleString("ru-RU", {maximumFractionDigits: 2}) + " ₽";
+const d10 = s => { const x = (s || "").slice(0, 10); return x ? x.slice(8, 10) + "." + x.slice(5, 7) + "." + x.slice(2, 4) : ""; };
+const pc = v => v == null ? "—" : Math.round(v * 1000) / 10 + "%";
+async function jget(u) { const r = await fetch(u, {credentials: "same-origin"}); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || ("Ошибка " + r.status)); return d; }
+async function jpost(u, b) { const r = await fetch(u, {method: "POST", headers: {"Content-Type": "application/json"}, credentials: "same-origin", body: JSON.stringify(b || {})}); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || ("Ошибка " + r.status)); return d; }
+function ensureUser() { let n = localStorage.getItem("payUser") || ""; if (!n) { n = (prompt("Ваше имя (фамилия) — оно запишется в журнал:") || "").trim(); if (n) localStorage.setItem("payUser", n); } return n; }
+let CO = [];
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => { document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b)); ["co", "inv", "pay"].forEach(t => $("#v-" + t).style.display = t === b.dataset.t ? "" : "none"); if (b.dataset.t === "inv") loadInv(); if (b.dataset.t === "pay") loadPay(); });
+async function loadCo() {
+  CO = (await jget(BASE + "/payments/cz/api/companies")).rows;
+  const act = CO.filter(c => c.active);
+  $("#cards").innerHTML = `<div class="card"><b>${act.length}</b><span>централизованных заказчиков</span></div><div class="card"><b>${rub(act.reduce((t, c) => t + c.inv_debt, 0))}</b><span>не оплачено по счетам (${act.reduce((t, c) => t + c.inv_open, 0)} счетов)</span></div><div class="card"><b>${rub(act.reduce((t, c) => t + c.pay_sum, 0))}</b><span>получено платежами (всего)</span></div>`;
+  const opts = '<option value="">все ЦЗ</option>' + act.map(c => `<option value="${esc(c.inn)}">${esc(c.name)}</option>`).join("");
+  ["invco", "payco"].forEach(i => { const v = $("#" + i).value; $("#" + i).innerHTML = opts; $("#" + i).value = v; });
+  drawCo();
+}
+function drawCo() {
+  const q = $("#coq").value.trim().toLowerCase(), all = $("#coall").checked;
+  const L = CO.filter(c => (all || c.active) && (!q || (c.name + c.full_name + c.inn + c.comment).toLowerCase().includes(q)));
+  $("#corows").innerHTML = L.map(c => `<tr class="${c.active ? "" : "off-row"}"><td><b>${esc(c.name)}</b><div class="mini">${esc(c.full_name)}</div></td><td>${esc(c.inn)}</td>
+    <td class="mini">${pc(c.spb)} / ${pc(c.rop)} / ${pc(c.msk)}</td>
+    <td>${c.inv_n} шт.${c.inv_open ? `<div class="mini" style="color:#a35c00">не оплачено ${c.inv_open}: ${rub(c.inv_debt)}</div>` : ""}</td>
+    <td>${c.pay_n} шт.<div class="mini">${rub(c.pay_sum)}${c.pay_last ? " · посл. " + d10(c.pay_last) : ""}</div></td>
+    <td class="mini" style="white-space:pre-line">${esc(c.comment)}</td>
+    <td class="acts"><button data-e="${esc(c.inn)}">Изменить</button><button data-i="${esc(c.inn)}">Счета</button><button data-p="${esc(c.inn)}">Платежи</button><button data-a="${esc(c.inn)}" data-v="${c.active ? 0 : 1}">${c.active ? "Убрать" : "Вернуть"}</button></td></tr>`).join("") || '<tr><td colspan="7">Ничего нет.</td></tr>';
+}
+$("#coq").oninput = drawCo; $("#coall").onchange = drawCo;
+function openForm(c) {
+  $("#dt").textContent = c ? "Изменить: " + c.name : "Добавить компанию";
+  $("#f_name").value = c ? c.name : ""; $("#f_inn").value = c ? c.inn : ""; $("#f_inn").disabled = !!c; $("#f_full").value = c ? c.full_name : "";
+  $("#f_spb").value = c && c.spb != null ? c.spb * 100 : ""; $("#f_rop").value = c && c.rop != null ? c.rop * 100 : ""; $("#f_msk").value = c && c.msk != null ? c.msk * 100 : ""; $("#f_cm").value = c ? c.comment : "";
+  $("#ov").classList.add("open");
+}
+$("#coadd").onclick = () => openForm(null); $("#fx").onclick = () => $("#ov").classList.remove("open");
+$("#fs").onclick = async () => {
+  try { const u = ensureUser(); await jpost(BASE + "/payments/cz/api/save", {name: $("#f_name").value, inn: $("#f_inn").value, full_name: $("#f_full").value, spb: $("#f_spb").value, rop: $("#f_rop").value, msk: $("#f_msk").value, comment: $("#f_cm").value, user: u}); $("#ov").classList.remove("open"); await loadCo(); }
+  catch (e) { alert(e.message); }
+};
+$("#corows").onclick = async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.e) openForm(CO.find(c => c.inn === b.dataset.e));
+  else if (b.dataset.i) { $("#invco").value = b.dataset.i; document.querySelector('[data-t="inv"]').click(); }
+  else if (b.dataset.p) { $("#payco").value = b.dataset.p; document.querySelector('[data-t="pay"]').click(); }
+  else if (b.dataset.a) { try { await jpost(BASE + "/payments/cz/api/active", {inn: b.dataset.a, active: b.dataset.v === "1", user: ensureUser()}); await loadCo(); } catch (er) { alert(er.message); } }
+};
+const STI = {paid: "оплачен", partial: "частично", unpaid: "не оплачен"};
+async function loadInv() {
+  const p = new URLSearchParams({inn: $("#invco").value, status: $("#invst").value, q: $("#invq").value, since: $("#invs").value, until: $("#invu").value});
+  const d = await jget(BASE + "/payments/cz/api/invoices?" + p);
+  $("#invinfo").textContent = `Счетов: ${d.total}${d.total > d.rows.length ? ` (показано ${d.rows.length})` : ""} · на ${rub(d.sum_amount)} · не оплачено ${rub(d.sum_debt)}`;
+  $("#invrows").innerHTML = d.rows.map(r => `<tr><td style="white-space:nowrap">${d10(r.issued)}</td><td>${esc(r.number)}</td><td>${esc(r.payer_name)}<div class="mini">${esc(r.payer_inn)}</div></td><td class="amt">${rub(r.amount)}</td><td class="amt">${r.status === "paid" ? "—" : rub(r.balance)}</td><td>${esc(STI[r.status] || r.status)}</td><td>${r.deal_number ? "№" + r.deal_number : '<span class="mini">не привязан</span>'}</td><td class="mini">${esc(r.manager)}</td><td class="mini">${esc(r.purpose)}</td></tr>`).join("") || '<tr><td colspan="9">Нет счетов по фильтру.</td></tr>';
+}
+async function loadPay() {
+  const p = new URLSearchParams({inn: $("#payco").value, linked: $("#paylk").value, q: $("#payq").value, since: $("#pays").value, until: $("#payu").value});
+  const d = await jget(BASE + "/payments/cz/api/payments?" + p);
+  $("#payinfo").textContent = `Платежей: ${d.total}${d.total > d.rows.length ? ` (показано ${d.rows.length})` : ""} · на ${rub(d.sum_amount)} · не привязано к сделкам ${rub(d.sum_unlinked)}`;
+  $("#payrows").innerHTML = d.rows.map(r => `<tr><td style="white-space:nowrap">${d10(r.op_at)}</td><td>${esc(r.payer_name)}<div class="mini">${esc(r.payer_inn)}</div></td><td class="amt">${rub(r.amount)}</td><td class="mini">${esc(r.doc1c || "")}${r.invoice_number ? `<div>счёт ${esc(r.invoice_number)}</div>` : ""}</td><td>${r.deal_number ? "№" + r.deal_number : '<span class="mini">не привязан</span>'}</td><td class="mini">${esc(r.purpose)}</td></tr>`).join("") || '<tr><td colspan="6">Нет платежей по фильтру.</td></tr>';
+}
+["invco", "invst", "invs", "invu"].forEach(i => $("#" + i).onchange = loadInv); $("#invq").oninput = () => { clearTimeout(loadInv.t); loadInv.t = setTimeout(loadInv, 300); };
+["payco", "paylk", "pays", "payu"].forEach(i => $("#" + i).onchange = loadPay); $("#payq").oninput = () => { clearTimeout(loadPay.t); loadPay.t = setTimeout(loadPay, 300); };
+loadCo();
+</script>
+</body></html>

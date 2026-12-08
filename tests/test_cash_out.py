@@ -38,3 +38,16 @@ def test_notes_archive(tmp_path):
     c.execute("INSERT INTO zalogi_notes (msg_id, comment, archived) VALUES (1, 'не возвратный', 1)")
     r = cash_ui._out_rows(c)[0]
     assert r["archived"] is True and r["comment"] == "не возвратный" and r["state"] == "sent"
+
+
+def test_cz_seed_and_lists(tmp_path):
+    import json, sqlite3
+    from app import cz_ui
+    seed = tmp_path / "cz.json"
+    seed.write_text(json.dumps([{"name1c": "А ООО", "full": "ООО А", "inn": "7814406725", "spb": 0.2, "rop": 0.1, "msk": None, "comment": "x"}]), encoding="utf-8")
+    cz_ui.SEED = seed
+    c = sqlite3.connect(":memory:")
+    assert cz_ui.cz_inns(c) == {"7814406725"}
+    c.execute("UPDATE cz_companies SET active = 0")
+    assert cz_ui.cz_inns(c) == set()          # убранные не считаются, повторного переноса из файла нет
+    assert cz_ui._fields({"inn": "78 14406725", "name": "Б", "spb": "20"})["spb"] == 0.2

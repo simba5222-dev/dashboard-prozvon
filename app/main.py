@@ -119,6 +119,8 @@ from app.login import router as login_router  # noqa: E402  страница в�
 app.include_router(login_router)
 from app.cash_ui import router as cash_router  # noqa: E402  наличные: привязка к сделкам (пробный режим)
 app.include_router(cash_router)
+from app.cz_ui import router as cz_router  # noqa: E402  централизованные заказчики: список, счета, платежи
+app.include_router(cz_router)
 
 
 def as_int(value: Any, default: int = 0) -> int:
