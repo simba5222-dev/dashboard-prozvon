@@ -105,7 +105,7 @@ def main():
     out = sys.stdout
     out.write("SET client_encoding='UTF8';\n")
     for name, ddl, src, idx in TABLES:
-        out.write(f"DROP TABLE IF EXISTS {name};\nCREATE TABLE {name} ({ddl});\n")
+        out.write(f"DROP TABLE IF EXISTS {name} CASCADE;\nCREATE TABLE {name} ({ddl});\n")
         for n, cols in enumerate(idx, 1):
             out.write(f"CREATE INDEX {name.split('.')[1]}_i{n} ON {name} {cols};\n")
         rows = list(src(db))
