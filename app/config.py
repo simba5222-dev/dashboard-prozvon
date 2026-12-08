@@ -179,7 +179,7 @@ class Settings(BaseSettings):
         default="",
         description="Секрет в адресе вебхука кнопки «Запросить Счет» (25.11.2026). Пусто — вебхук отключён.",
     )
-    invoice_auto: str = Field(default="off", description="Автосчёт после привязки счёта к сделке: off — выключен, show — PDF по данным 1С только владельцу (без отправки менеджеру).")
+    invoice_auto: str = Field(default="off", description="Автосчёт после привязки счёта к сделке: off — выключен, show — PDF по данным 1С только владельцу (без отправки менеджеру); live — боевой: PDF менеджеру, если все проверки прошли.")
     auth_secret: str = Field(default="", description="Секрет подписи cookie входа (страница /login). Пусто — вход выключен.")
     auth_users_dir: str = Field(default="data/auth", description="Каталог с htpasswd-payments и htpasswd-uat (логины страницы входа).")
     auth_session_days: int = Field(default=180, description="Сколько суток действует вход на устройстве (продлевается при каждом открытии страницы).")

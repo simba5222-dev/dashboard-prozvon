@@ -37,9 +37,9 @@ def conn(tmp_path, monkeypatch):
     return c
 
 
-def run(conn, client=None, has_max=True, iid="1"):
+def run(conn, client=None, has_max=True, iid="1", mode="show"):
     sent = []
-    r = ia.process(conn, client or Client(), lambda owner, pdf, text: sent.append((owner, pdf, text)), iid, "77", "Помощник", "show", "15348652",
+    r = ia.process(conn, client or Client(), lambda owner, pdf, text: sent.append((owner, pdf, text)), iid, "77", "Помощник", mode, "15348652",
                    lambda uid, fio: 111 if has_max else None)
     return r, sent
 
@@ -87,3 +87,18 @@ def test_no_1c_data_and_missing_unit(conn):
     ia.store(conn, [{**INV, "lines": [{**INV["lines"][0], "unit": ""}]}])
     r, sent = run(conn)
     assert r["status"] == "skipped" and "единицы" in r["note"] and sent == []
+
+
+def test_live_sends_to_manager_and_copy_to_owner(conn):
+    r, sent = run(conn, mode="live")
+    assert r["status"] == "sent" and [s[0] for s in sent] == ["111", "15348652"]
+    assert "Счёт по вашей сделке" in sent[0][2] and "отправлен менеджеру" in sent[1][2]
+    r2, sent2 = run(conn, mode="live")
+    assert r2["status"] == "dup" and sent2 == []
+
+
+def test_live_problem_goes_only_to_owner(conn):
+    r, sent = run(conn, Client(inn="7700000000"), mode="live")
+    assert r["status"] == "problem" and [s[0] for s in sent] == ["15348652"] and "НЕ отправлен" in sent[0][2]
+    r, sent = run(conn, has_max=False, iid="1", mode="live")   # повтор того же счёта не шлём
+    assert r["status"] == "dup"

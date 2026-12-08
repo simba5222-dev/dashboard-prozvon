@@ -3,7 +3,8 @@
 Режимы `DASH_INVOICE_AUTO`:
   off  — ничего не делает (по умолчанию);
   show — «показ»: PDF собирается, проверки делаются, но файл уходит ТОЛЬКО владельцу (`period_notify_user`), менеджеру — нет, в CRM ничего не пишется.
-Режима «боевой» пока нет: он появится после сравнения показа с тем, что присылают помощники, и с кнопкой «отозвать».
+  live — «боевой» (включён по слову владельца 08.12.2026): если все проверки прошли и у менеджера подключён MAX — PDF уходит менеджеру, копия владельцу; если хоть одна
+         проверка не прошла или MAX у менеджера нет — менеджеру ничего, владельцу отчёт с причиной (счёт отправляет помощник вручную). В CRM по-прежнему ничего не пишется.
 
 Данные счёта 1С берутся из таблицы `onec_invoice_json`: её каждые 10 минут пополняет выгрузка счетов (`scripts/pull_1c_invoices.sh`, под agent: ключ ssh
 к офису только у него), а сервис дашборда (под claude) по ssh ходить не может. Счёт старше глубины выгрузки → «нет данных 1С», ручной путь остаётся.
@@ -70,8 +71,8 @@ def process(conn: sqlite3.Connection, client: Any, send: Callable[[str, Path, st
     `send(owner, pdf, text)` — отправка файла в MAX; `max_id_of_manager(synergy_user_id, crm_name)` — подключён ли у менеджера MAX."""
     ensure(conn)
     done = conn.execute("SELECT status FROM auto_invoices WHERE inv_id=? AND deal_id=?", (iid, str(deal_id))).fetchone()
-    if done and done[0] in ("shown", "problem"):
-        return {"status": "dup", "note": "уже показывали"}
+    if done and done[0] in ("shown", "problem", "sent"):
+        return {"status": "dup", "note": "уже обрабатывали"}
 
     def finish(status: str, note: str, number: str = "", file: str = "") -> dict:
         conn.execute("INSERT OR REPLACE INTO auto_invoices (inv_id, deal_id, number, status, note, file, user, at) VALUES (?,?,?,?,?,?,?,?)",
@@ -117,6 +118,7 @@ def process(conn: sqlite3.Connection, client: Any, send: Callable[[str, Path, st
         return finish("skipped", f"PDF не собран: {e}. Счёт отправляет помощник", number)
 
     mgr_note = "ответственный по сделке не указан"
+    fio = ""
     uid = _rel(res, "responsible")
     if uid:
         who = inc.get(("users", uid), {}).get("attributes") or {}
@@ -125,6 +127,24 @@ def process(conn: sqlite3.Connection, client: Any, send: Callable[[str, Path, st
         mgr_note = f"менеджер {fio}: MAX {'подключён, получил бы файл' if has_max else 'НЕ подключён, файл не дошёл бы'}"
         if not has_max:
             problems.append(f"у менеджера {fio} не подключён MAX")
+    deal_no = res.get("attributes", {}).get("number") or deal_id
+    if mode == "live":
+        mgr_id = max_id_of_manager(uid, fio) if (uid and max_id_of_manager) else None
+        body = (f"Счёт № {ip.print_number(number)} от {ip.long_date(data['date'])}, {data.get('org_name')}\n"
+                f"Покупатель: {data.get('cp_full_name') or data.get('cp_name')}, сумма {ip.money(data.get('amount'))}\n"
+                f"Сделка № {deal_no} «{(res.get('attributes') or {}).get('name') or ''}»")
+        if problems or not mgr_id:
+            send(owner, pdf, "🧾 Автосчёт: менеджеру НЕ отправлен.\n" + body + f"\n{mgr_note}\n" + ("✅ " + "; ".join(checks) + "\n" if checks else "")
+                 + ("⚠️ " + "\n⚠️ ".join(problems) if problems else "") + "\nСчёт отправляет помощник вручную.")
+            return finish("problem", "; ".join(problems) or "нет MAX у менеджера", number, str(pdf))
+        try:
+            send(str(mgr_id), pdf, "🧾 Счёт по вашей сделке (подготовлен автоматически по данным 1С)\n" + body + "\nЕсли что-то не так — напишите помощнику по счетам.")
+        except Exception as e:   # noqa: BLE001 — менеджеру не дошло: владелец узнает, повторно слепо не шлём
+            logger.exception("автосчёт: менеджеру не отправлено")
+            send(owner, pdf, "🧾 Автосчёт: отправка менеджеру не удалась (" + str(e)[:150] + ").\n" + body + "\nОтправьте вручную.")
+            return finish("send_failed", str(e)[:300], number, str(pdf))
+        send(owner, pdf, "🧾 Автосчёт отправлен менеджеру " + fio + ".\n" + body + "\n✅ " + "; ".join(checks))
+        return finish("sent", "отправлено менеджеру " + fio, number, str(pdf))
     text = (f"🧾 Автосчёт, режим показа. Менеджеру НЕ отправлено, в CRM ничего не записано.\n"
             f"Счёт № {ip.print_number(number)} от {ip.long_date(data['date'])}, {data.get('org_name')}\n"
             f"Покупатель: {data.get('cp_full_name') or data.get('cp_name')}, сумма {ip.money(data.get('amount'))}\n"
@@ -139,7 +159,7 @@ def process(conn: sqlite3.Connection, client: Any, send: Callable[[str, Path, st
 def on_bound(settings: Any, iid: str, deal_id: Any, user: str) -> None:
     """Вызывается после привязки счёта к сделке (страница платежей). Работает в фоне и никогда не мешает ответу помощнику."""
     mode = getattr(settings, "invoice_auto", "off")
-    if mode != "show" or not deal_id:
+    if mode not in ("show", "live") or not deal_id:
         return
     threading.Thread(target=_run, args=(settings, iid, str(deal_id), user, mode), daemon=True, name="invoice-auto").start()
 
