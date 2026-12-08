@@ -215,6 +215,7 @@ function renderDrawer(openFlag) {
       <div class="btns" style="margin-top:8px"><button class="btn warn" id="flagsave">Пометить «Нужно уточнить»</button></div></div>`;
   $("#cgo").onclick = findCompany; $("#cq").onkeydown = e => { if (e.key === "Enter") findCompany(); };
   $("#dq").oninput = e => { DQ = e.target.value; $("#deal-list").innerHTML = dealCards(); bindDeals(); };
+  $("#deal-list").addEventListener("click", e => { if (e.target.id === "toggle-imp") { e.preventDefault(); SHOWIMP = !SHOWIMP; $("#deal-list").innerHTML = dealCards(); bindDeals(); } });
   bindDeals(); renderFoot(); redrawInvoices();
   $("#flagsave").onclick = async () => { try { await jpost(api(`/${r.id}/flag`), {note:$("#flagnote").value, user:user()}); toast("Платёж отмечен «Нужно уточнить»"); closeDrawer(); load(); } catch (e) { toast(e.message, true); } };
 }
@@ -225,9 +226,12 @@ function dealMatches(d) {
   const hay = [d.number, d.name, d.address, d.transport, d.manager, d.stage, d.client, d.contact, fd(d.created), d.created, d.start ? fd(d.start) : ""].join(" ").toLowerCase();
   return q.split(/\s+/).every(w => hay.includes(w));
 }
+let SHOWIMP = false;
+const impHidden = d => d.imported && !SHOWIMP && !d.key_match && !d.sum_match && !SEL[d.id];
 function dealCards() {
-  const list = CUR.deals.filter(dealMatches);
-  return list.length ? list.map(dealCard).join("") : '<div class="box" style="color:#6b7480">По запросу сделок нет. Очистите поиск.</div>';
+  const all = CUR.deals.filter(dealMatches), list = all.filter(d => !impHidden(d)), hid = all.length - list.length;
+  const note = (CUR.deals.some(d => d.imported)) ? `<div class="mini" style="margin:0 0 8px;color:#6b7480">${SHOWIMP ? "Показаны" : "Скрыто " + hid + ","} архивные сделки, загруженные из 1С (названия «1С … стр.…»; все в этапе «Работа завершена»). <a href="#" id="toggle-imp">${SHOWIMP ? "скрыть" : "показать"}</a>. Сделки с совпавшей суммой или номером 1С показываются всегда.</div>` : "";
+  return note + (list.length ? list.map(dealCard).join("") : '<div class="box" style="color:#6b7480">По запросу сделок нет. Очистите поиск.</div>');
 }
 function dealCard(d) {
   const sel = SEL[d.id];

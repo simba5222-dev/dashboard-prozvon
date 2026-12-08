@@ -697,7 +697,8 @@ def _deal_view(x: dict, inc: dict, sums: set[float], keys: set[str] = frozenset(
             "start": str(cu.get(FIELD_START) or "")[:10], "end": str(cu.get(FIELD_END) or "")[:10], "name": (a.get("name") or "").strip(), "created": (a.get("created-at") or "")[:10], "stage": stage,
             "manager": " ".join(filter(None, [resp.get("last-name"), (resp.get("first-name") or "")[:1] + "." if resp.get("first-name") else ""])),
             "total": total, "paid": paid, "left": max(total - paid, 0.0) if total else None, "sum_match": bool(cands & sums),
-            "key_match": any(k and k in (a.get("name") or "") for k in keys)}
+            "key_match": any(k and k in (a.get("name") or "") for k in keys),
+            "imported": bool(re.match(r"1С\s+\S+\s+стр\.", (a.get("name") or "").strip()))}   # архивные сделки, загруженные из 1С (14.10.2026) — на странице разноски по умолчанию скрыты
 
 
 def _company_deals(cl: SynergyClient, cid: str, sums: set[float], keys: set[str] = frozenset(), limit: int = 50, force: bool = False) -> list[dict]:
