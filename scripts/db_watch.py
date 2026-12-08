@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))   # скрипт запускает systemd без PYTHONPATH: без этого «No module named app»
 DB = ROOT / "data" / "dashboard.db"
 STATE = ROOT / "data" / "db_watch.json"
 WAL_LIMIT_MB = float(os.environ.get("DBW_WAL_MB", "256"))
