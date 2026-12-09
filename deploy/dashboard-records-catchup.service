@@ -1,0 +1,15 @@
+[Unit]
+Description=Дашборд: догонка записей звонков за 30 дней (скачать то, что не скачалось), все потоки
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=agent
+UMask=0002
+WorkingDirectory=/home/claude/dashboard
+# «-» — сбой одного потока не мешает остальным. Скачивание само пропускает уже скачанное.
+ExecStart=-/home/claude/dashboard/.venv/bin/python scripts/fetch_records.py --days 30 --min-sec 10 --leads
+ExecStart=-/home/claude/dashboard/.venv/bin/python scripts/fetch_records.py --days 30 --min-sec 10 --group
+ExecStart=-/home/claude/dashboard/.venv/bin/python scripts/fetch_records.py --days 30 --search
+ExecStart=-/home/claude/dashboard/.venv/bin/python scripts/fetch_records.py --days 30 --search-sales
+TimeoutStartSec=90min

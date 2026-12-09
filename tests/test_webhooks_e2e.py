@@ -396,7 +396,9 @@ def test_clearing_failure_is_reported_not_silent(env):
 def test_clearing_is_off_by_default(env):
     ir._handle_locked("D1", env.s, env.conn)
     assert env.crm.deal["attributes"]["customs"]["custom-27801"] == 4
-    assert len(CRM.patches) == 1 and set(CRM.patches[0][1]["data"]["attributes"]["customs"]) == {"custom-30816"}, "пишем только «сумма счета», поля запроса не трогаем"
+    sums = [p for p in CRM.patches if "attributes" in p[1]["data"]]
+    assert len(sums) == 1 and set(sums[0][1]["data"]["attributes"]["customs"]) == {"custom-30816"}, "пишем только «сумма счета», поля запроса не трогаем"
+    assert [p[0] for p in CRM.patches if p not in sums] == ["deals/D1/relationships/status"], "и ставим статус «Счет выставлен» (09.12.2026)"
 
 
 def test_nothing_cleared_if_request_did_not_reach_helpers(env, monkeypatch):

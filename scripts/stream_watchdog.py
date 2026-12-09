@@ -230,6 +230,42 @@ def check_stream4_search(conn: sqlite3.Connection) -> str | None:
             f"было {len(calls)} звонков поставщикам, разобрано — 0.")
 
 
+def check_transcript_gap(conn: sqlite3.Connection, days: int = 7, share: float = 0.10, min_calls: int = 5) -> str | None:
+    """Разговоры, у которых в ВАТС есть запись, а расшифровки у нас нет — по менеджерам, за последние дни.
+
+    Поймано 10.12.2026: у Никитина с 11.11 по 21.11 не было расшифровки у 289 из 339 разговоров (запись не скачалась,
+    скачивание смотрит только на 2 дня назад) — а страницы показателей молча считали по остатку.
+    Двойник звонка (ВАТС↔Synergy) с расшифровкой считается за расшифровку. Сегодняшние звонки старше 4 часов, чтобы не ловить очередь."""
+    from datetime import date
+    today = datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=3))).date()
+    since = (today - timedelta(days=days)).isoformat()
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=4)).isoformat(timespec="seconds")
+    rows = conn.execute(
+        """SELECT m.display_name, k.local_date,
+                  (EXISTS (SELECT 1 FROM transcripts t WHERE t.call_uid=k.uid AND coalesce(t.text,'')<>'')
+                   OR EXISTS (SELECT 1 FROM calls b JOIN transcripts t ON t.call_uid=b.uid AND coalesce(t.text,'')<>''
+                              WHERE b.vats_login=k.vats_login AND b.direction=k.direction AND b.local_date=k.local_date
+                                AND b.duration_sec=k.duration_sec AND b.uid<>k.uid
+                                AND substr(replace(b.client_phone,'+',''),-10)=substr(replace(k.client_phone,'+',''),-10))) has_t
+           FROM calls k JOIN managers m ON m.vats_login=k.vats_login
+           WHERE m.active=1 AND m.is_demo=0 AND k.is_demo=0 AND k.local_date>=? AND coalesce(k.record_url,'')<>''
+             AND coalesce(k.duration_sec,0)>=20 AND k.started_at<?
+             AND m.dept IN ('прозвон','поиск') AND k.direction='out'   -- у продаж расшифровывается только отобранное (просев), «без текста» там норма
+             AND NOT (length(k.uid)<12 AND EXISTS (SELECT 1 FROM calls b WHERE b.vats_login=k.vats_login AND b.direction=k.direction
+                 AND b.local_date=k.local_date AND length(b.uid)>=12 AND b.duration_sec=k.duration_sec
+                 AND substr(replace(b.client_phone,'+',''),-10)=substr(replace(k.client_phone,'+',''),-10)))""",
+        (since, cutoff)).fetchall()
+    per: dict[str, list[int]] = {}
+    for name, _day, has in rows:
+        a = per.setdefault(name, [0, 0]); a[0] += 1; a[1] += 0 if has else 1
+    bad = {n: v for n, v in per.items() if v[0] >= min_calls and v[1] / v[0] > share}
+    if not bad:
+        _mark_ok(conn, "transcript_gap"); return None
+    lines = "\n".join(f"- {n}: без расшифровки {v[1]} из {v[0]} разговоров ({round(100 * v[1] / v[0])}%)" for n, v in sorted(bad.items()))
+    return (f"🟠 Записи без расшифровки за {days} дней (запись в ВАТС есть, текста нет):\n{lines}\n"
+            f"Ночная догонка (dashboard-records-catchup, 04:30) должна их закрыть; если не закрыла — смотреть скачивание записей.")
+
+
 # Кнопка под каждым сообщением сторожа — нажатие ловит report_bot.py
 # (отдельный процесс, слушает getUpdates) и в ответ шлёт сводку по
 # всем четырём потокам за сегодня. 08.10.2026, просьба владельца.
@@ -274,6 +310,7 @@ def main() -> int:
         ("stream2", lambda c: check_stream2_inbound(c, settings.inbound_min_duration_sec)),
         ("stream3", check_stream3_prozvon),
         ("stream4", check_stream4_search),
+        ("transcript_gap", check_transcript_gap),
     ]
 
     problems = []   # все найденные проблемы — и для контрольного сообщения тоже

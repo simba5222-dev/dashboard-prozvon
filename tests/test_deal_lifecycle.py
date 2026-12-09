@@ -136,7 +136,7 @@ def test_full_path_with_surplus_500k(world, monkeypatch):
     # 2. помощник прислал счёт → привязан, статус «Счет выставлен»
     helper_replies_with_invoice(w, monkeypatch)
     assert w.fake.invoices["I1"]["deal"] == "D1" and status_of(w, "D1") == pc.STATUS_INVOICED
-    assert "Счет выставлен" in w.chat.group()[-1]["text"]
+    assert "привязан к сделке" in w.chat.group()[-1]["text"]   # статус «Счет выставлен» уже поставил сам запрос счёта (09.12.2026)
     # 3. клиент оплатил 500 000, бухгалтер разнёс платёж
     allocate_payment(w)
     assert paid_field(w, "D1") == 500000
@@ -369,7 +369,7 @@ def test_missing_report_returns_deal_and_does_nothing_else(world):
     out, owner = close_period(w)
     d = w.fake.deals["D1"]
     assert d["rel"]["stage"] == STAGE_WORK, "сделка вернулась на «Работаем»"
-    assert d["rel"]["status"] == "67", "статус не менялся"
+    assert d["rel"]["status"] == "4130", "статус не менялся (после разноски платежа он «Оплачено»)"
     assert len(w.fake.deals) == 1 and executed_on(w, "D1") == 500000 and len(w.fake.payments) == 1, "новая сделка и перенос не делались"
     assert not any("Запрос УПД" in x.get("text", "") for x in w.chat.sent), "помощнику УПД не отправлялся"
     msg = w.chat.private()[-1]
@@ -433,7 +433,7 @@ def test_helper_says_wrong_report_everything_is_undone(world):
     answer = pc.helper_rejected(w.conn, w.s, w.fake, "D1", "Анна П.", "помощник нажал «Рапорт не тот»")
     assert "Принято" in answer and "возвращена на этап «Работаем»" in answer
     d = w.fake.deals["D1"]
-    assert d["rel"]["stage"] == STAGE_WORK and d["rel"]["status"] == "67", "этап и прежний статус вернулись"
+    assert d["rel"]["stage"] == STAGE_WORK and d["rel"]["status"] == "4130", "этап и прежний статус вернулись (после разноски платежа «Оплачено»)"
     assert executed_on(w, "D1") == 500000 and len(w.fake.payments) == 1, "платёж собран обратно, лишних частей нет"
     assert w.fake.payments["P1"]["attributes"]["amount"] == 500000 and w.fake.deals[child]["rel"]["stage"] == "121", "новая сделка в КОРЗИНЕ"
     assert paid_field(w, "D1") == 500000
@@ -465,7 +465,7 @@ def test_wrong_report_undoes_debt_adjustments(world):
     pc.helper_rejected(w.conn, w.s, w.fake, "D1", "Анна П.", "рапорт не тот")
     assert paid_field(w, "D1") == 150000, "поправка снята: сумма платежей снова настоящая"
     assert pc.adjustment_sum(w.conn, "D1") == 0 and pc.adjustment_sum(w.conn, child) == 0
-    assert status_of(w, "D1") == "67"
+    assert status_of(w, "D1") == "4130"   # после разноски платежа «Оплачено», откат закрытия его не меняет
 
 
 def test_new_deal_with_hours_is_not_discarded(world):

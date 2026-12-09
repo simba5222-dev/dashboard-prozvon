@@ -84,3 +84,28 @@ def test_daily_cache_equals_live(tmp_path):
         assert live["t"][k] == cached["t"][k], k
     assert live["script"] == cached["script"] == 25
     assert [s["talk"] for s in live["series"]] == [s["talk"] for s in cached["series"]]
+
+
+def test_transcript_gap_watchdog():
+    import importlib.util, sqlite3 as sq
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("sw", Path(__file__).resolve().parents[1] / "scripts" / "stream_watchdog.py")
+    sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
+    from datetime import datetime, timedelta, timezone
+    c = sq.connect(":memory:")
+    c.executescript("""create table managers(vats_login text, display_name text, active int, is_demo int, dept text);
+      create table calls(uid text, vats_login text, client_phone text, direction text, started_at text, local_date text,
+        duration_sec int, is_demo int, record_url text);
+      create table transcripts(call_uid text, text text);
+      create table watchdog_state(check_key text primary key, last_alert_at text, last_ok_at text);""")
+    c.execute("insert into managers values('н','Никитин',1,0,'поиск')")
+    day = (datetime.now(timezone.utc) - timedelta(days=2)).date().isoformat()
+    for i in range(10):
+        c.execute("insert into calls values(?,?,?,?,?,?,?,0,'http://x')", (f"LONGUID{i:05d}", "н", f"7900000000{i}", "out", day + "T07:00:00+00:00", day, 60))
+        if i < 5:
+            c.execute("insert into transcripts values(?,?)", (f"LONGUID{i:05d}", "текст"))
+    msg = sw.check_transcript_gap(c)
+    assert msg and "Никитин" in msg and "5 из 10" in msg
+    for i in range(5, 10):
+        c.execute("insert into transcripts values(?,?)", (f"LONGUID{i:05d}", "текст"))
+    assert sw.check_transcript_gap(c) is None

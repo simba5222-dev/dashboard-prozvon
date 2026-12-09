@@ -1,0 +1,17 @@
+[Unit]
+Description=Дашборд: догонка расшифровок и разбора звонков за 30 дней (после скачивания записей), все потоки
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=claude
+Group=claude
+UMask=0002
+WorkingDirectory=/home/claude/dashboard
+ExecStart=-/home/claude/dashboard/.venv/bin/python scripts/analyze_calls.py --days 30 --min-sec 10 --group
+ExecStart=-/home/claude/dashboard/.venv/bin/python scripts/analyze_search_calls.py --days 30
+ExecStart=-/home/claude/dashboard/.venv/bin/python scripts/screen_inbound.py --days 30 --limit 60
+ExecStart=-/home/claude/dashboard/.venv/bin/python scripts/search_sales.py --days 30
+ExecStart=-/home/claude/dashboard/.venv/bin/python scripts/coach_report.py --days 30 --no-summary
+ExecStart=-/home/claude/dashboard/.venv/bin/python scripts/kpi_rebuild.py --days 30
+TimeoutStartSec=3h
