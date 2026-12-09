@@ -32,7 +32,7 @@ def _pct(a: int, b: int):
     return round(100 * a / b) if b else None
 
 
-def build(conn: sqlite3.Connection, login: str, since: str, until: str, talk_sec: int = 20) -> dict:
+def build(conn: sqlite3.Connection, login: str, since: str, until: str, talk_sec: int = 20, coach_map: dict | None = None) -> dict:
     days: dict[str, dict] = {}
 
     def day(d):
@@ -50,17 +50,14 @@ def build(conn: sqlite3.Connection, login: str, since: str, until: str, talk_sec
     script_sum = {k: [0.0, 0] for k, _ in SCRIPT}
     outcomes = {k: 0 for k in OUTCOMES}
     skill_sum = {k: [0.0, 0] for k, _ in SKILLS}
-    for r in conn.execute("select local_date d, result_json j from coach_calls cc where vats_login=? and local_date between ? and ? "
-                          "and not (length(call_uid)<12 and exists (select 1 from calls a join calls b on b.vats_login=a.vats_login "
-                          "and b.direction=a.direction and b.local_date=a.local_date and length(b.uid)>=12 "
-                          "and substr(replace(b.client_phone,'+',''),-10)=substr(replace(a.client_phone,'+',''),-10) "
-                          "and b.duration_sec=a.duration_sec where a.uid=cc.call_uid))",
-                          (login, since, until)):
-        try:
-            j = json.loads(r["j"])
-        except (TypeError, ValueError):
-            continue
-        if not j.get("relevant"):
+    if coach_map is None:
+        coach_map = coach_for_login(conn, login)
+    # разбор берём по самому звонку или по его двойнику (ВАТС↔Synergy) — так же, как в списке звонков за цифрой
+    for r in conn.execute(
+        "select uid, local_date d from calls where vats_login=? and direction='out' and is_demo=0 and local_date between ? and ? and "
+            + NOT_TWIN.format(a="calls"), (login, since, until)).fetchall():
+        j = coach_map.get(r["uid"])
+        if not j or not j.get("relevant"):
             continue
         x = day(r["d"]); x["rated"] += 1
         x["next"] += bool(j.get("next_date")); x["lost"] += bool(j.get("lost_chance"))
@@ -128,12 +125,13 @@ def team(conn: sqlite3.Connection, logins: list[tuple[str, str]], since: str, un
     ws = week_starts(today, weeks)
     people = []
     for login, name in logins:
-        tot = build(conn, login, since, until, talk_sec)
+        cm = coach_for_login(conn, login)
+        tot = build(conn, login, since, until, talk_sec, cm)
         series = []
         for w in ws:
             e = min((date.fromisoformat(w) + timedelta(days=6)).isoformat(), today)
-            b = build(conn, login, w, e, talk_sec)
-            series.append({"week": w, "talk": b["total"]["talk"], "out": b["total"]["out"], "next_pct": b["total"]["next_pct"],
+            b = build(conn, login, w, e, talk_sec, cm)
+            series.append({"week": w, "end": e, "talk": b["total"]["talk"], "out": b["total"]["out"], "next_pct": b["total"]["next_pct"],
                            "lost_pct": b["total"]["lost_pct"], "script_pct": _script_pct(b), "rated": b["total"]["rated"]})
         last, prev = series[-1], series[-2] if len(series) > 1 else None
         people.append({"login": login, "name": name, "t": tot["total"], "script": _script_pct(tot), "series": series,
@@ -162,3 +160,97 @@ def call_coach(conn: sqlite3.Connection, uid: str):
             except (TypeError, ValueError):
                 return None
     return None
+
+
+METRICS = {
+    "out": "Исходящие звонки", "talk": "Разговоры", "rated": "Разобранные разговоры по делу",
+    "next": "Разговоры с датой следующего контакта", "nonext": "Разобранные разговоры без даты следующего контакта",
+    "done": "Закончились «договорились»", "lost": "Упущенный шанс",
+    "need": "Потребность записана в карточке", "no_need": "Потребность НЕ записана в карточке",
+    "objects": "Объекты записаны в карточке", "no_objects": "Объекты НЕ записаны в карточке",
+    "outcome": "Исход разговора",
+}
+for _k, _n in SCRIPT:
+    METRICS["bad_" + _k] = "Не сделано: " + _n[3:]
+    METRICS["ok_" + _k] = "Сделано: " + _n[3:]
+
+
+def calls_list(conn: sqlite3.Connection, logins: list[str], since: str, until: str, metric: str,
+               talk_sec: int = 20, outcome: str = "", limit: int = 3000) -> list[dict]:
+    """Звонки, из которых сложена цифра на странице: тот же отбор, что в build(), но построчно."""
+    if not logins:
+        return []
+    ph = ",".join("?" * len(logins))
+    base_sql = ("select k.uid, k.vats_login, k.local_date, k.started_at, k.client_phone, coalesce(k.duration_sec,0) dur, "
+                "m.display_name name from calls k left join managers m on m.vats_login=k.vats_login "
+                f"where k.vats_login in ({ph}) and k.direction='out' and k.is_demo=0 and k.local_date between ? and ? and "
+                + NOT_TWIN.format(a="k"))
+    args = [*logins, since, until]
+    rows = {}
+    for r in conn.execute(base_sql + " order by k.started_at desc", args):
+        rows[r["uid"]] = dict(r)
+    if metric == "out":
+        out = list(rows.values())
+    elif metric == "talk":
+        out = [r for r in rows.values() if r["dur"] >= talk_sec]
+    else:
+        talks = {u: r for u, r in rows.items() if r["dur"] >= talk_sec}
+        # тренерские разбор: берём разбор самого звонка или его двойника
+        coach = {}
+        for u in rows:
+            cj = call_coach(conn, u)
+            if cj and cj.get("relevant"):
+                coach[u] = cj
+        card = {r["call_uid"]: r for r in conn.execute(
+            f"select call_uid, need_filled, objects_filled from card_checks where call_uid in ({','.join('?' * len(talks))})",
+            list(talks)) } if talks else {}
+        out = []
+        for u, r in rows.items():
+            cj = coach.get(u)
+            keep = False
+            if metric == "rated":
+                keep = cj is not None
+            elif metric == "next":
+                keep = bool(cj and cj.get("next_date"))
+            elif metric == "nonext":
+                keep = bool(cj and not cj.get("next_date"))
+            elif metric == "done":
+                keep = bool(cj and cj.get("outcome") == "договорились")
+            elif metric == "lost":
+                keep = bool(cj and cj.get("lost_chance"))
+            elif metric == "outcome":
+                keep = bool(cj and cj.get("outcome") == outcome)
+            elif metric in ("need", "no_need", "objects", "no_objects"):
+                c = card.get(u)
+                if c is not None:
+                    f = bool(c["need_filled"] if "need" in metric else c["objects_filled"])
+                    keep = f if metric in ("need", "objects") else not f
+            elif metric.startswith(("bad_", "ok_")) and cj:
+                v = (cj.get("script") or {}).get(metric.split("_", 1)[1])
+                keep = (v == 0) if metric.startswith("bad_") else (v == 2)
+            if keep:
+                r["coach"] = cj
+                out.append(r)
+        return out[:limit]
+    for r in out:
+        r["coach"] = None
+    return out[:limit]
+
+
+def coach_for_login(conn: sqlite3.Connection, login: str) -> dict:
+    """uid звонка → разбор тренера (с учётом двойников) одним проходом, без запроса на каждый звонок."""
+    res = {}
+    for r in conn.execute("select call_uid, result_json from coach_calls where vats_login=?", (login,)):
+        try:
+            res[r["call_uid"]] = json.loads(r["result_json"])
+        except (TypeError, ValueError):
+            pass
+    # двойники: у короткого uid есть длинный с тем же клиентом, днём и длительностью
+    for r in conn.execute(
+        "select a.uid short, b.uid long from calls a join calls b on b.vats_login=a.vats_login and b.direction=a.direction "
+        "and b.local_date=a.local_date and b.duration_sec=a.duration_sec and length(b.uid)>=12 "
+        "and substr(replace(b.client_phone,'+',''),-10)=substr(replace(a.client_phone,'+',''),-10) "
+        "where a.vats_login=? and length(a.uid)<12 and a.direction='out'", (login,)):
+        if r["long"] not in res and r["short"] in res:
+            res[r["long"]] = res[r["short"]]
+    return res

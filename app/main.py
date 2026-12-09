@@ -691,6 +691,27 @@ async def analytics_page(request: Request, since: str = "", until: str = "") -> 
     return TEMPLATES.TemplateResponse("analytics.html", ctx)
 
 
+@app.get("/analytics/calls", response_class=HTMLResponse)
+async def analytics_calls(request: Request, metric: str, since: str, until: str, login: str = "",
+                          dept: str = "прозвон", outcome: str = "") -> Any:
+    """Список звонков за любой цифрой аналитики: нажал на число — увидел звонки, из которых оно сложено."""
+    from app import kpi
+    settings: Settings = request.app.state.settings
+    conn = request.app.state.db
+    if metric not in kpi.METRICS:
+        return HTMLResponse("Неизвестный показатель.", status_code=404)
+    since, until = as_date(since), as_date(until)
+    team = [m["vats_login"] for m in managers(conn, dept=dept)]
+    logins = [login] if login and login in team else ([] if login else team)
+    who = next((m["display_name"] for m in managers(conn, dept=dept) if m["vats_login"] == login), "Весь отдел")
+    rows = kpi.calls_list(conn, logins, since, until, metric, settings.talk_threshold_sec, outcome)
+    title = kpi.METRICS[metric] + (f": {outcome}" if metric == "outcome" else "")
+    ctx = _base_context(request)
+    ctx.update({"rows": rows, "title": title, "who": who, "since": since, "until": until, "login": login,
+                "dept": dept, "back": request.headers.get("referer") or f"{ctx.get('base','')}/analytics"})
+    return TEMPLATES.TemplateResponse("analytics_calls.html", ctx)
+
+
 @app.get("/search/manager/{vats_login}", response_class=HTMLResponse)
 async def search_manager_page(request: Request, vats_login: str, day: str | None = None,
                               since: str = "", until: str = "") -> Any:

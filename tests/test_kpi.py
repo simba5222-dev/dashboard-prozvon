@@ -49,3 +49,20 @@ def test_twin_calls_counted_once_and_script():
     assert r["total"]["out"] == 1 and r["total"]["rated"] == 1
     sc = {s["key"]: s["pct"] for s in r["script"]}
     assert sc["past"] == 100 and sc["price"] == 0 and sc["objection"] is None
+
+
+def test_calls_list_matches_counts():
+    c = _db()
+    c.executescript("create table managers(vats_login text, display_name text);")
+    for i, s in enumerate([60, 70, 5]):
+        c.execute("insert into calls values(?,?,?,?,?,?,?,0)", (f"LONGUID0000{i}", "ткачевин", f"7900000000{i}", "out", "2026-12-01T10:00", "2026-12-01", s))
+    c.execute("insert into coach_calls values('LONGUID00000','ткачевин','2026-12-01',?)",
+              (json.dumps({"relevant": True, "lost_chance": True, "next_date": "", "script": {"next_day_time": 0}}),))
+    c.execute("insert into coach_calls values('LONGUID00001','ткачевин','2026-12-01',?)",
+              (json.dumps({"relevant": True, "next_date": "2026-12-05", "script": {"next_day_time": 2}}),))
+    L = lambda m: [r["uid"] for r in kpi.calls_list(c, ["ткачевин"], "2026-12-01", "2026-12-01", m, 20)]
+    b = kpi.build(c, "ткачевин", "2026-12-01", "2026-12-01", 20)["total"]
+    assert len(L("out")) == b["out"] == 3 and len(L("talk")) == b["talk"] == 2
+    assert L("lost") == ["LONGUID00000"] and len(L("lost")) == b["lost"]
+    assert L("next") == ["LONGUID00001"] and L("bad_next_day_time") == ["LONGUID00000"] and L("ok_next_day_time") == ["LONGUID00001"]
+    assert len(L("rated")) == b["rated"] == 2

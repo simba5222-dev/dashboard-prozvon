@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="{{ back }}">← назад к цифрам</a></p>
+<div class="card"><div class="card-head"><h2>{{ title }}</h2>
+<span class="sub">{{ who }} · {{ since }}{% if until != since %}…{{ until }}{% endif %} · звонков: {{ rows|length }}</span></div>
+<div class="card-body">
+<table><thead><tr><th>Когда</th><th>Менеджер</th><th>Клиент</th><th class="num">Сек.</th><th>Исход</th><th>Что в разговоре</th></tr></thead><tbody>
+{% for r in rows %}
+<tr><td><a href="{{ base }}/call/{{ r.uid }}">{{ r.started_at[:16]|replace("T"," ") }}</a></td>
+<td>{{ r.name or r.vats_login }}</td><td class="mono">{{ r.client_phone }}</td><td class="num">{{ r.dur }}</td>
+<td>{% if r.coach %}{{ r.coach.outcome }}{% if r.coach.lost_chance %} · <span style="color:var(--stop)">шанс упущен</span>{% endif %}{% endif %}</td>
+<td>{% if r.coach %}{{ r.coach.summary }}{% if r.coach.script_note %}<br><span class="dim">{{ r.coach.script_note }}</span>{% endif %}{% endif %}</td></tr>
+{% else %}<tr><td colspan="6" class="empty">Звонков нет.</td></tr>{% endfor %}
+</tbody></table>
+{% if rows|length >= 500 %}<p class="dim">Показаны первые 500.</p>{% endif %}
+</div></div>
+{% endblock %}

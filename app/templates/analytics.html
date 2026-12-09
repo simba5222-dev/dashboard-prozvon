@@ -12,6 +12,7 @@ table.m td,table.m th{padding:7px 8px}
 </style>
 {% endblock %}
 {% block content %}
+{% macro lk(m, text, login, s, u, dept) %}<a href="{{ base }}/analytics/calls?metric={{ m }}&amp;login={{ login }}&amp;since={{ s }}&amp;until={{ u }}&amp;dept={{ dept }}">{{ text }}</a>{% endmacro %}
 {% macro pc(v) %}{% if v is none %}—{% else %}{{ v }}%{% endif %}{% endmacro %}
 {% macro dl(v, suf) %}{% if v is none %}<span class="dim">—</span>{% elif v > 0 %}<span class="up">▲ {{ v }}{{ suf }}</span>{% elif v < 0 %}<span class="down">▼ {{ -v }}{{ suf }}</span>{% else %}<span class="dim">=</span>{% endif %}{% endmacro %}
 <form class="period" method="get" action="{{ base }}/analytics">
@@ -32,27 +33,27 @@ table.m td,table.m th{padding:7px 8px}
 {% if d.dept in kpi_depts %}<th class="num">Скрипт</th>{% endif %}<th class="num">Разговоры, неделя к неделе</th><th class="num">Дата шага, неделя к неделе</th></tr></thead><tbody>
 {% for p in t.people %}<tr>
 <td>{% if d.dept in kpi_depts %}<a href="{{ base }}/kpi/{{ p.login }}">{{ p.name }}</a>{% else %}{{ p.name }}{% endif %}</td>
-<td class="num">{{ p.t.out }}</td><td class="num">{{ p.t.talk }}</td><td class="num">{{ pc(p.t.talk_pct) }}</td><td class="num">{{ p.t.rated }}</td>
-<td class="num">{{ pc(p.t.next_pct) }}</td><td class="num">{{ pc(p.t.done_pct) }}</td><td class="num">{{ pc(p.t.lost_pct) }}</td>
+<td class="num">{{ lk("out", p.t.out, p.login, since, until, d.dept) }}</td><td class="num">{{ lk("talk", p.t.talk, p.login, since, until, d.dept) }}</td><td class="num">{{ pc(p.t.talk_pct) }}</td><td class="num">{{ lk("rated", p.t.rated, p.login, since, until, d.dept) }}</td>
+<td class="num">{{ lk("next", pc(p.t.next_pct), p.login, since, until, d.dept) }}</td><td class="num">{{ lk("done", pc(p.t.done_pct), p.login, since, until, d.dept) }}</td><td class="num">{{ lk("lost", pc(p.t.lost_pct), p.login, since, until, d.dept) }}</td>
 {% if d.dept in kpi_depts %}<td class="num">{{ pc(p.script) }}</td>{% endif %}
 <td class="num">{{ dl(p.d_talk, '') }}</td><td class="num">{{ dl(p.d_next, ' п.п.') }}</td></tr>{% endfor %}
-<tr style="font-weight:600"><td>Весь отдел</td><td class="num">{{ t.total.out }}</td><td class="num">{{ t.total.talk }}</td><td class="num">{{ pc(t.total.talk_pct) }}</td>
-<td class="num">{{ t.total.rated }}</td><td class="num">{{ pc(t.total.next_pct) }}</td><td></td><td class="num">{{ pc(t.total.lost_pct) }}</td>
+<tr style="font-weight:600"><td>Весь отдел</td><td class="num">{{ lk("out", t.total.out, "", since, until, d.dept) }}</td><td class="num">{{ lk("talk", t.total.talk, "", since, until, d.dept) }}</td><td class="num">{{ pc(t.total.talk_pct) }}</td>
+<td class="num">{{ lk("rated", t.total.rated, "", since, until, d.dept) }}</td><td class="num">{{ lk("next", pc(t.total.next_pct), "", since, until, d.dept) }}</td><td></td><td class="num">{{ lk("lost", pc(t.total.lost_pct), "", since, until, d.dept) }}</td>
 {% if d.dept in kpi_depts %}<td></td>{% endif %}<td></td><td></td></tr>
 </tbody></table>
 
 <h3 style="margin-top:18px">Рост по неделям — разговоры (понедельники недель)</h3>
 <table class="m"><thead><tr><th>Менеджер</th>{% for w in t.weeks %}<th class="num">{{ w[5:] }}</th>{% endfor %}</tr></thead><tbody>
-{% for p in t.people %}<tr><td>{{ p.name }}</td>{% for s in p.series %}<td class="num">{{ s.talk }}</td>{% endfor %}</tr>{% endfor %}
+{% for p in t.people %}<tr><td>{{ p.name }}</td>{% for s in p.series %}<td class="num">{{ lk("talk", s.talk, p.login, s.week, s.end, d.dept) }}</td>{% endfor %}</tr>{% endfor %}
 </tbody></table>
 <h3 style="margin-top:18px">Рост по неделям — доля разговоров с датой следующего шага</h3>
 <table class="m"><thead><tr><th>Менеджер</th>{% for w in t.weeks %}<th class="num">{{ w[5:] }}</th>{% endfor %}</tr></thead><tbody>
-{% for p in t.people %}<tr><td>{{ p.name }}</td>{% for s in p.series %}<td class="num">{{ pc(s.next_pct) }}</td>{% endfor %}</tr>{% endfor %}
+{% for p in t.people %}<tr><td>{{ p.name }}</td>{% for s in p.series %}<td class="num">{{ lk("next", pc(s.next_pct), p.login, s.week, s.end, d.dept) }}</td>{% endfor %}</tr>{% endfor %}
 </tbody></table>
 {% if d.dept in kpi_depts %}
 <h3 style="margin-top:18px">Рост по неделям — выполнение скрипта (среднее по пяти пунктам)</h3>
 <table class="m"><thead><tr><th>Менеджер</th>{% for w in t.weeks %}<th class="num">{{ w[5:] }}</th>{% endfor %}</tr></thead><tbody>
-{% for p in t.people %}<tr><td>{{ p.name }}</td>{% for s in p.series %}<td class="num">{{ pc(s.script_pct) }}</td>{% endfor %}</tr>{% endfor %}
+{% for p in t.people %}<tr><td>{{ p.name }}</td>{% for s in p.series %}<td class="num">{{ lk("rated", pc(s.script_pct), p.login, s.week, s.end, d.dept) }}</td>{% endfor %}</tr>{% endfor %}
 </tbody></table>
 {% endif %}
 <p class="note">Двойники звонков (ВАТС и Synergy) считаются один раз. Оценки ставит модель по расшифровке: для сравнения людей и недель годятся, как точная истина — нет. Неделя неполная, если она текущая. Новые менеджеры появляются здесь сами, как только заведены в списке менеджеров.</p>
