@@ -140,8 +140,6 @@ def render(inv: dict, out_path: str | Path) -> Path:
         raise MissingData("в счёте нет строк")
     if any(not l.get("unit") for l in lines):
         raise MissingData("у строки счёта нет единицы измерения")
-    if not inv.get("cp_address"):
-        raise MissingData("нет адреса покупателя")
     R, B = _fonts()
     base = ParagraphStyle("b", fontName=R, fontSize=8.5, leading=10.5)
     small = ParagraphStyle("s", parent=base, fontSize=7, leading=8.5)
@@ -184,7 +182,7 @@ def render(inv: dict, out_path: str | Path) -> Path:
     story += [rule, Spacer(1, 6)]
 
     buyer = inv.get("cp_full_name") or inv.get("cp_name") or ""
-    buyer_line = f"{buyer}, ИНН {inv.get('cp_inn') or ''}" + (f", КПП {inv['cp_kpp']}" if inv.get("cp_kpp") else "") + f", {inv['cp_address']}"
+    buyer_line = f"{buyer}, ИНН {inv.get('cp_inn') or ''}" + (f", КПП {inv['cp_kpp']}" if inv.get("cp_kpp") else "") + (f", {inv['cp_address']}" if inv.get("cp_address") else "")
     who = Table([[H("Поставщик<br/>(Исполнитель):"), P(org["supplier_line"], bold)],
                  [H("Покупатель<br/>(Заказчик):"), P(buyer_line, bold)],
                  [P("Основание:"), P(inv.get("contract") or "")]], colWidths=[70, W - 70])

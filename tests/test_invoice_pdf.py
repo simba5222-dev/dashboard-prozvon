@@ -32,7 +32,7 @@ def test_unknown_org_and_missing_data_refuse(tmp_path):
         base = {"org_inn": org, "number": "X-000001", "date": "2026-11-01T00:00:00", "cp_address": "г Москва", "lines": [{"text": "t", "qty": 1, "price": 1, "sum": 1, "unit": "ч"}]}
         with pytest.raises(ip.MissingData):
             ip.render({**base, "lines": [{**base["lines"][0], "unit": ""}]}, tmp_path / "x.pdf")
-        with pytest.raises(ip.MissingData):
-            ip.render({**base, "cp_address": ""}, tmp_path / "x.pdf")
+        ip.render({**base, "cp_address": ""}, tmp_path / "noaddr.pdf")      # адрес покупателя не обязателен (решение владельца 09.12.2026)
+        assert (tmp_path / "noaddr.pdf").stat().st_size > 1000
         ip.render(base, tmp_path / "ok.pdf")
         assert (tmp_path / "ok.pdf").stat().st_size > 1000
