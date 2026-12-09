@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}{{ manager.display_name or vats_login }} — показатели{% endblock %}
+{% block extra_style %}
+<style>
+.period{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;background:var(--surface);border:1px solid var(--line);
+  border-radius:3px;padding:11px 15px;margin-bottom:18px;font-size:13px}
+.period input[type=date]{font:inherit;background:var(--surface-2);border:1px solid var(--line-2);border-radius:2px;padding:3px 6px}
+.period button{font:inherit;cursor:pointer;color:var(--surface);background:var(--accent);border:1px solid var(--accent);border-radius:2px;padding:4px 14px}
+.period .quick{margin-left:auto}.period .quick a{margin-left:10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin-bottom:14px}
+.grid .t{border:1px solid var(--line);border-radius:3px;padding:10px 12px;background:var(--surface)}
+.grid .t b{display:block;font-size:24px;font-variant-numeric:tabular-nums}.grid .t span{font-size:12px;color:var(--ink-3)}
+.bar{display:inline-block;height:8px;background:var(--accent);border-radius:2px;vertical-align:middle}
+.note{font-size:12.5px;color:var(--ink-3);margin:6px 0 0}
+</style>
+{% endblock %}
+{% block content %}
+{% macro pc(v) %}{% if v is none %}—{% else %}{{ v }}%{% endif %}{% endmacro %}
+<form class="period" method="get" action="{{ base }}/kpi/{{ vats_login }}">
+  <label>с <input type="date" name="since" value="{{ since }}"></label>
+  <label>по <input type="date" name="until" value="{{ until }}"></label>
+  <button type="submit">Показать</button>
+  <span class="quick">быстро:
+    {% for q in quick %}<a href="{{ base }}/kpi/{{ vats_login }}?since={{ q.since }}&amp;until={{ q.until }}">{{ q.name }}</a>{% endfor %}
+  </span>
+</form>
+
+<div class="card"><div class="card-head"><h2>{{ manager.display_name or vats_login }}</h2>
+<span class="sub">{{ since }}…{{ until }} · показатели тёплого прозвона</span></div>
+<div class="card-body">
+<h3>1. Работа</h3>
+<div class="grid">
+  <div class="t"><b>{{ k.total.out }}</b><span>исходящих ({{ k.total.per_day }} в рабочий день, дней: {{ k.total.days }})</span></div>
+  <div class="t"><b>{{ k.total.talk }}</b><span>разговоров от {{ threshold }} с ({{ pc(k.total.talk_pct) }} от набранных)</span></div>
+  <div class="t"><b>{{ k.total.clients }}</b><span>разных клиентов, с кем говорил</span></div>
+  <div class="t"><b>{{ k.total.minutes }}</b><span>минут в разговорах</span></div>
+</div>
+<h3>2. Договорённости</h3>
+<div class="grid">
+  <div class="t"><b>{{ pc(k.total.next_pct) }}</b><span>разговоров с датой следующего контакта (из {{ k.total.rated }} разобранных)</span></div>
+  <div class="t"><b>{{ pc(k.total.done_pct) }}</b><span>закончились «договорились»</span></div>
+  <div class="t"><b>{{ pc(k.total.lost_pct) }}</b><span>упущенный шанс (чем меньше, тем лучше)</span></div>
+</div>
+<p class="note">Исходы:
+{% for name, n in k.outcomes.items() %}{{ name }} — {{ n }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+<h3>3. Запись в карточку (из разговоров от {{ threshold }} с: {{ k.total.cards }})</h3>
+<div class="grid">
+  <div class="t"><b>{{ pc(k.total.need_pct) }}</b><span>потребность записана</span></div>
+  <div class="t"><b>{{ pc(k.total.objects_pct) }}</b><span>объекты клиента записаны</span></div>
+</div>
+<h3>4. Качество разговора (средняя оценка 0–2 по разобранным)</h3>
+<table><tbody>
+{% for s in k.skills %}<tr><td>{{ s.name }}</td>
+<td class="num">{% if s.avg is none %}—{% else %}{{ s.avg }}{% endif %}</td>
+<td><span class="bar" style="width:{{ ((s.avg or 0)/2*160)|int }}px"></span></td>
+<td class="num dim">{{ s.n }} оценок</td></tr>{% endfor %}
+</tbody></table>
+<p class="note">Оценки ставит модель по расшифровке: для сравнения периодов годятся, как точная истина — нет. Оценка пустая, если навык в разговоре не требовался.</p>
+</div></div>
+
+<div class="card" style="margin-top:16px"><div class="card-head"><h2>По дням</h2></div><div class="card-body">
+<table><thead><tr><th>День</th><th class="num">Исходящих</th><th class="num">Разговоров</th><th class="num">% дозвона</th>
+<th class="num">Клиентов</th><th class="num">Минут</th><th class="num">Разобрано</th><th class="num">С датой следующего</th><th class="num">Упущен шанс</th></tr></thead><tbody>
+{% for r in k.rows %}<tr><td><a href="{{ base }}/manager/{{ vats_login }}?day={{ r.date }}">{{ r.date }}</a></td>
+<td class="num">{{ r.out }}</td><td class="num">{{ r.talk }}</td><td class="num">{{ pc(r.talk_pct) }}</td><td class="num">{{ r.clients }}</td>
+<td class="num">{{ r.minutes }}</td><td class="num">{{ r.rated }}</td><td class="num">{{ r.next }} ({{ pc(r.next_pct) }})</td><td class="num">{{ r.lost }}</td></tr>
+{% else %}<tr><td colspan="9" class="empty">За этот период звонков нет.</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% endblock %}

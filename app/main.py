@@ -642,6 +642,31 @@ async def search_sales_page(request: Request, since: str = "", until: str = "") 
     return TEMPLATES.TemplateResponse("search_sales.html", ctx)
 
 
+KPI_LOGINS = ("ткачевин",)      # показатели тёплого прозвона; для остальных пока не считаем
+
+
+@app.get("/kpi/{vats_login}", response_class=HTMLResponse)
+async def kpi_page(request: Request, vats_login: str, since: str = "", until: str = "") -> Any:
+    """Показатели менеджера тёплого прозвона (старые клиенты) — по уже собранным данным."""
+    from app import kpi
+    settings: Settings = request.app.state.settings
+    conn = request.app.state.db
+    today = local_now(settings.timezone_offset_hours).strftime("%Y-%m-%d")
+    q = quick_periods(today)
+    until = as_date(until) or today
+    since = as_date(since) or (until[:8] + "01")
+    if since > until:
+        since, until = until, since
+    who = next((m for m in managers(conn) if m["vats_login"] == vats_login), None)
+    if vats_login not in KPI_LOGINS or not who:
+        return HTMLResponse("Для этого менеджера показатели пока не настроены.", status_code=404)
+    ctx = _base_context(request)
+    ctx.update({"since": since, "until": until, "quick": q, "manager": who, "vats_login": vats_login,
+                "threshold": settings.talk_threshold_sec,
+                "k": kpi.build(conn, vats_login, since, until, settings.talk_threshold_sec)})
+    return TEMPLATES.TemplateResponse("kpi.html", ctx)
+
+
 @app.get("/search/manager/{vats_login}", response_class=HTMLResponse)
 async def search_manager_page(request: Request, vats_login: str, day: str | None = None,
                               since: str = "", until: str = "") -> Any:
