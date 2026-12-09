@@ -282,8 +282,22 @@ def confirm_to_manager(conn: sqlite3.Connection, s: Any, client: Any, deal: dict
         logger.warning("подтверждение менеджеру по сделке %s не отправлено: %s", deal_id, e)
 
 
+FIELD_INVOICE_SUM = "custom-30816"   # «сумма счета» в сделке: сюда пишем сумму запроса, помощник по ней находит и привязывает счёт (09.12.2026)
+
 CLEAR_FIELDS = {"custom-27801": "Кол-во ед", "custom-27802": "Ед", "custom-30793": "Чем везем",
                 "custom-30796": "Кол-во рейсов", "custom-30795": "Цена рейса"}
+
+
+def write_invoice_sum(client: Any, deal_id: str, total: float | None) -> bool:
+    """Записать в сделку сумму запроса (поле «сумма счета»). Сбой запрос не ломает: помощник просто не увидит подсказку."""
+    if total is None:
+        return False
+    try:
+        client.patch(f"deals/{deal_id}", {"data": {"type": "deals", "id": str(deal_id), "attributes": {"customs": {FIELD_INVOICE_SUM: round(float(total), 2)}}}})
+        return True
+    except Exception as e:  # noqa: BLE001
+        logger.warning("запрос счёта: сумму %s в сделку %s не записали: %s", total, deal_id, str(e)[:150])
+        return False
 
 
 def _empty(v: Any) -> bool:
@@ -508,6 +522,7 @@ def _handle_locked(deal_id: str, s: Any, conn: sqlite3.Connection) -> None:
         logger.warning("запрос счёта: сделка %s — отправка в MAX не удалась (%s)", deal_id, e)
     conn.commit()
     if sent_ok:
+        write_invoice_sum(client, deal_id, None if main_sum is None else main_sum + delivery_sum(deal)[2])
         confirm_to_manager(conn, s, client, deal, deal_id, company, transports)
         if getattr(s, "invoice_clear_fields", False):
             left = clear_request_fields(client, deal_id)

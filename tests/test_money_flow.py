@@ -525,3 +525,27 @@ def test_invoice_bind_without_request_has_no_warning(env, monkeypatch):
     monkeypatch.setattr("app.invoice_auto.on_bound", lambda *a, **k: None)
     pu._inv_set_deal(env.settings, "I1", {"deal_id": "D1", "user": "А"})
     assert env.invoices["I1"]["deal"] == "D1"
+
+
+# ───────────── поле «сумма счета» (custom-30816), 09.12.2026 ─────────────
+
+def test_request_writes_invoice_sum_into_deal(env):
+    from app import invoice_request as ir
+    assert ir.write_invoice_sum(env, "D1", 48000.0) is True
+    assert env.deals["D1"]["attributes"]["customs"]["custom-30816"] == 48000.0
+    assert ir.write_invoice_sum(env, "D1", None) is False
+
+
+def test_write_invoice_sum_failure_does_not_raise(env):
+    from app import invoice_request as ir
+
+    class Broken:
+        def patch(self, *a, **k):
+            raise RuntimeError("422")
+    assert ir.write_invoice_sum(Broken(), "D1", 1000) is False
+
+
+def test_deal_view_shows_invoice_sum_and_matches_by_it():
+    x = {"id": "9", "attributes": {"number": 66997, "name": "x", "customs": {"custom-30816": 52000}}, "relationships": {}}
+    v = pu._deal_view(x, {}, {52000.0})
+    assert v["inv_sum"] == 52000.0 and v["sum_match"] is True

@@ -694,7 +694,8 @@ def _deal_view(x: dict, inc: dict, sums: set[float], keys: set[str] = frozenset(
     resp = inc.get(("users", rs.get("id"))) or {}
     total = _num(cu.get(FIELD_DEAL_SUM)) or _num(a.get("amount")) or 0.0
     paid = _num(cu.get(FIELD_PAID)) or 0.0
-    cands = {v for v in (_num(cu.get(FIELD_DEAL_SUM)), _num(a.get("amount"))) if v}
+    inv_sum = _num(cu.get("custom-30816"))   # «сумма счета»: сумма последнего запроса счёта менеджера
+    cands = {v for v in (_num(cu.get(FIELD_DEAL_SUM)), _num(a.get("amount")), inv_sum) if v}
     tt = ((rel.get("transport-type") or {}).get("data") or {})
     co = ((rel.get("company") or {}).get("data") or {})
     ct = ((rel.get("contact") or {}).get("data") or {})
@@ -709,7 +710,7 @@ def _deal_view(x: dict, inc: dict, sums: set[float], keys: set[str] = frozenset(
             "address": (cu.get(FIELD_ADDRESS) or "").strip(),
             "start": str(cu.get(FIELD_START) or "")[:10], "end": str(cu.get(FIELD_END) or "")[:10], "name": (a.get("name") or "").strip(), "created": (a.get("created-at") or "")[:10], "stage": stage,
             "manager": " ".join(filter(None, [resp.get("last-name"), (resp.get("first-name") or "")[:1] + "." if resp.get("first-name") else ""])),
-            "total": total, "paid": paid, "left": max(total - paid, 0.0) if total else None, "sum_match": bool(cands & sums),
+            "inv_sum": inv_sum, "total": total, "paid": paid, "left": max(total - paid, 0.0) if total else None, "sum_match": bool(cands & sums),
             "key_match": any(k and k in (a.get("name") or "") for k in keys),
             "imported": bool(re.match(r"1С\s+\S+\s+стр\.", (a.get("name") or "").strip()))}   # архивные сделки, загруженные из 1С (14.10.2026) — на странице разноски по умолчанию скрыты
 
