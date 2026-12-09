@@ -32,43 +32,8 @@ sys.path.insert(0, str(ROOT))
 
 from app.collector import SynergyClient  # noqa: E402
 from app.config import Settings  # noqa: E402
-from app.period_close import STATUS_DEBT, STATUS_PAID, rel_id, set_status  # noqa: E402
-
-BAL, SUM, PAID = "custom-12012", "custom-11983", "custom-30778"
-LOG = ROOT / "data" / "debt_status_log.jsonl"
-ARCHIVE = re.compile(r"^\s*1С\s+\S+\s+стр\.", re.I)
-EPS = 0.005
-
-
-def _num(v):
-    try:
-        return float(v)
-    except (TypeError, ValueError):
-        return None
-
-
-def decide(deal: dict) -> str | None:
-    """Новый статус или None (ничего не делать)."""
-    a = deal["attributes"]
-    cu = a.get("customs") or {}
-    bal, total = _num(cu.get(BAL)), _num(cu.get(SUM))
-    if bal is None or ARCHIVE.match(a.get("name") or ""):
-        return None
-    cur = rel_id(deal, "status")
-    # Алгоритм владельца (09.12.2026): счёт выставлен → платёж разнесён: «Оплачено» → остаток стал отрицательным: «ДОЛГ !!!».
-    # Поэтому в ДОЛГ переводим только из «Оплачено»; «Счет выставлен» (ждём оплату) и пустой статус не трогаем.
-    if bal < -EPS and cur == STATUS_PAID:
-        return STATUS_DEBT
-    # обратно в «Оплачено» — только при заполненной «Сумме платежей»: пустое поле даёт остаток +Сумма З (дефект формулы CRM)
-    if bal >= -EPS and cur == STATUS_DEBT and total and total > 0 and cu.get(PAID) not in (None, ""):
-        return STATUS_PAID
-    return None
-
-
-def log(rec: dict) -> None:
-    with LOG.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-
+from app.debt_status import BAL, PAID, SUM, apply_one, decide, log  # noqa: E402,F401
+from app.period_close import STATUS_DEBT, STATUS_PAID, rel_id, set_status  # noqa: E402,F401
 
 def run(cl, apply: bool, recent: int, limit: int, one: str) -> int:
     if one:

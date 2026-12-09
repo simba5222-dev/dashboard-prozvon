@@ -114,6 +114,12 @@ def handle_webhook_sync(payload: dict) -> None:
         logger.warning("вебхук «Компания И»: не нашёл id сделки в теле: %s", json.dumps(payload)[:500])
         return
 
+    try:   # «Остаток руб З» мог измениться (менеджер проставил наработку → «Часы З»): проверка статуса через 30 с тишины (app/debt_status.py)
+        from app import debt_status
+        debt_status.schedule(deal_id)
+    except Exception:  # noqa: BLE001 — основная работа хука важнее; таймер всё равно подстрахует
+        logger.exception("вебхук «Компания И»: не поставлена проверка остатка сделки %s", deal_id)
+
     settings = get_settings()
     client = SynergyClient(
         base_url=settings.synergy_url, token=settings.synergy_api_token,

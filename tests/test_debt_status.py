@@ -45,3 +45,23 @@ def test_archive_1c_deals_untouched():
 
 def test_no_balance_no_action():
     assert ds.decide(deal(PAID, None)) is None
+
+
+def test_webhook_check_is_debounced_and_runs_once(monkeypatch):
+    import time
+    from app import debt_status as m
+    calls = []
+    monkeypatch.setattr(m, "check_deal", lambda cl, did: calls.append(did) or None)
+    monkeypatch.setattr(m, "_client", lambda: object())
+    m.schedule("3644420", delay=0.3)
+    time.sleep(0.15)
+    m.schedule("3644420", delay=0.3)      # новая правка сдвинула срок
+    m.schedule("не-число", delay=0.0)     # мусор в теле вебхука игнорируем
+    time.sleep(0.25)
+    assert calls == [], "через 0,4 с после первой правки, но 0,25 с после второй — рано"
+    for _ in range(40):                   # рабочий поток просыпается раз в секунду
+        if calls:
+            break
+        time.sleep(0.1)
+    time.sleep(1.2)
+    assert calls == ["3644420"], "после тишины проверка выполнена один раз"

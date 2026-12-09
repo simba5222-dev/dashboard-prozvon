@@ -522,6 +522,15 @@ def _handle_locked(deal_id: str, s: Any, conn: sqlite3.Connection) -> None:
         logger.warning("запрос счёта: сделка %s — отправка в MAX не удалась (%s)", deal_id, e)
     conn.commit()
     if sent_ok:
+        if getattr(s, "invoice_mark_status", True):   # решение владельца 09.12.2026: запрос ушёл помощникам → статус сделки «Счет выставлен»
+            try:
+                from app import period_close
+                if period_close.set_status(client, deal_id, period_close.STATUS_INVOICED):
+                    logger.info("запрос счёта: сделка %s — статус «Счет выставлен»", deal_id)
+                else:
+                    logger.warning("запрос счёта: сделка %s — статус «Счет выставлен» не поставился", deal_id)
+            except Exception:  # noqa: BLE001 — запрос помощникам уже ушёл, статус не должен его ломать
+                logger.exception("запрос счёта: сделка %s — статус не поставлен", deal_id)
         write_invoice_sum(client, deal_id, None if main_sum is None else main_sum + delivery_sum(deal)[2])
         confirm_to_manager(conn, s, client, deal, deal_id, company, transports)
         if getattr(s, "invoice_clear_fields", False):

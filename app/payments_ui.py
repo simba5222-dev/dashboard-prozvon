@@ -1216,26 +1216,35 @@ def _touch_invoice(cl: SynergyClient, iid: str) -> None:
 
 
 STAGE_NEW_ID, STAGE_WORK_ID = "119", "15770"      # «Новый» → «Работаем»
+STATUS_PAID_ID = "4130"                           # статус сделки «Оплачено» (то же, что period_close.STATUS_PAID)
 
 
 def promote_new_deals(cl, conn, settings, deal_ids, source: str, user: str = "") -> list[str]:
-    """Платёж лёг на сделку, а она на этапе «Новый» — переводим на «Работаем» (решение владельца 08.12.2026, выключатель DASH_PAY_NEW_TO_WORK).
-    Идемпотентно: этап читаем перед записью, переводим только из «Новый». Сбой не должен ломать разноску — платёж уже проведён, поэтому только журнал."""
-    if not getattr(settings, "pay_new_to_work", True):
+    """Платёж лёг на сделку: этап «Новый» → «Работаем» (решение владельца 08.12.2026, выключатель DASH_PAY_NEW_TO_WORK)
+    и статус → «Оплачено» (решение владельца 09.12.2026, выключатель DASH_PAY_SET_PAID_STATUS). «ДОЛГ !!!» поставит
+    scripts/debt_status.py, когда «Остаток руб З» после пересчёта окажется отрицательным (частичная оплата, рост часов).
+    Идемпотентно: этап и статус читаем перед записью. Сбой не должен ломать разноску — платёж уже проведён, поэтому только журнал."""
+    move_stage = getattr(settings, "pay_new_to_work", True)
+    set_paid = getattr(settings, "pay_set_paid_status", True)
+    if not (move_stage or set_paid):
         return []
     conn.execute("CREATE TABLE IF NOT EXISTS pay_stage_moves (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, deal_id TEXT, source TEXT, user TEXT, ok INTEGER, note TEXT)")
     moved = []
     for did in dict.fromkeys(str(d) for d in deal_ids if d):
         try:
-            cur = cl.get(f"deals/{did}", include="stage")["data"]
-            if str((((cur.get("relationships") or {}).get("stage") or {}).get("data") or {}).get("id") or "") != STAGE_NEW_ID:
-                continue
-            cl.patch(f"deals/{did}", {"data": {"type": "deals", "id": did, "relationships": {"stage": {"data": {"type": "deal-stages", "id": STAGE_WORK_ID}}}}})
-            conn.execute("INSERT INTO pay_stage_moves (ts, deal_id, source, user, ok, note) VALUES (?,?,?,?,1,?)", (_now(), did, source, user, "Новый → Работаем"))
-            moved.append(did)
-            logger.info("сделка %s: после платежа «Новый» → «Работаем» (%s)", did, source)
+            cur = cl.get(f"deals/{did}", include="stage,status")["data"]
+            rel = cur.get("relationships") or {}
+            if move_stage and str(((rel.get("stage") or {}).get("data") or {}).get("id") or "") == STAGE_NEW_ID:
+                cl.patch(f"deals/{did}", {"data": {"type": "deals", "id": did, "relationships": {"stage": {"data": {"type": "deal-stages", "id": STAGE_WORK_ID}}}}})
+                conn.execute("INSERT INTO pay_stage_moves (ts, deal_id, source, user, ok, note) VALUES (?,?,?,?,1,?)", (_now(), did, source, user, "Новый → Работаем"))
+                moved.append(did)
+                logger.info("сделка %s: после платежа «Новый» → «Работаем» (%s)", did, source)
+            if set_paid and str(((rel.get("status") or {}).get("data") or {}).get("id") or "") != STATUS_PAID_ID:
+                cl.patch(f"deals/{did}/relationships/status", {"data": {"type": "deal-statuses", "id": STATUS_PAID_ID}})
+                conn.execute("INSERT INTO pay_stage_moves (ts, deal_id, source, user, ok, note) VALUES (?,?,?,?,1,?)", (_now(), did, source, user, "статус → Оплачено"))
+                logger.info("сделка %s: после платежа статус «Оплачено» (%s)", did, source)
         except Exception as exc:   # noqa: BLE001
-            logger.exception("не удалось перевести сделку %s из «Новый» в «Работаем»", did)
+            logger.exception("не удалось обновить этап/статус сделки %s после платежа", did)
             conn.execute("INSERT INTO pay_stage_moves (ts, deal_id, source, user, ok, note) VALUES (?,?,?,?,0,?)", (_now(), did, source, user, str(exc)[:300]))
     conn.commit()
     return moved
