@@ -98,7 +98,7 @@ def build(conn: sqlite3.Connection, login: str, since: str, until: str, talk_sec
                "n": script_sum[k][1]} for k, n in SCRIPT]
     script.append({"key": "card", "name": "Запись в карточке (потребность или объекты)", "n": t["cards"],
                    "pct": _pct(t["need"] + t["objects"], 2 * t["cards"])})
-    return {"script": script, "total": t, "rows": rows, "outcomes": outcomes, "skills": skills}
+    return {"script_raw": script_sum, "script": script, "total": t, "rows": rows, "outcomes": outcomes, "skills": skills}
 
 
 def _script_pct(b: dict):
@@ -125,16 +125,32 @@ def team(conn: sqlite3.Connection, logins: list[tuple[str, str]], since: str, un
     ws = week_starts(today, weeks)
     people = []
     for login, name in logins:
-        cm = coach_for_login(conn, login)
-        tot = build(conn, login, since, until, talk_sec, cm)
-        series = []
-        for w in ws:
-            e = min((date.fromisoformat(w) + timedelta(days=6)).isoformat(), today)
-            b = build(conn, login, w, e, talk_sec, cm)
-            series.append({"week": w, "end": e, "talk": b["total"]["talk"], "out": b["total"]["out"], "next_pct": b["total"]["next_pct"],
-                           "lost_pct": b["total"]["lost_pct"], "script_pct": _script_pct(b), "rated": b["total"]["rated"]})
+        cached = load_daily(conn, login, min(since, ws[0]), max(until, today))
+        if cached is not None and max(r["day"] for r in cached) >= (date.fromisoformat(today) - timedelta(days=2)).isoformat():
+            by = {r["day"]: r for r in cached}
+
+            def agg(a, b, by=by):
+                return aggregate([r for d, r in by.items() if a <= d <= b])
+            ta = agg(since, until)
+            tot_t, tot_script = ta["t"], ta["script"]
+            series = []
+            for w in ws:
+                e = min((date.fromisoformat(w) + timedelta(days=6)).isoformat(), today)
+                x = agg(w, e)
+                series.append({"week": w, "end": e, "talk": x["t"]["talk"], "out": x["t"]["out"], "next_pct": x["t"]["next_pct"],
+                               "lost_pct": x["t"]["lost_pct"], "script_pct": x["script"], "rated": x["t"]["rated"]})
+        else:
+            cm = coach_for_login(conn, login)
+            tb = build(conn, login, since, until, talk_sec, cm)
+            tot_t, tot_script = tb["total"], _script_pct(tb)
+            series = []
+            for w in ws:
+                e = min((date.fromisoformat(w) + timedelta(days=6)).isoformat(), today)
+                b = build(conn, login, w, e, talk_sec, cm)
+                series.append({"week": w, "end": e, "talk": b["total"]["talk"], "out": b["total"]["out"], "next_pct": b["total"]["next_pct"],
+                               "lost_pct": b["total"]["lost_pct"], "script_pct": _script_pct(b), "rated": b["total"]["rated"]})
         last, prev = series[-1], series[-2] if len(series) > 1 else None
-        people.append({"login": login, "name": name, "t": tot["total"], "script": _script_pct(tot), "series": series,
+        people.append({"login": login, "name": name, "t": tot_t, "script": tot_script, "series": series,
                        "d_talk": (last["talk"] - prev["talk"]) if prev else None,
                        "d_next": (last["next_pct"] - prev["next_pct"]) if prev and None not in (last["next_pct"], prev["next_pct"]) else None})
     tt = {k: sum(p["t"][k] for p in people) for k in ("out", "talk", "rated", "next", "lost", "need", "objects", "cards")}
@@ -254,3 +270,66 @@ def coach_for_login(conn: sqlite3.Connection, login: str) -> dict:
         if r["long"] not in res and r["short"] in res:
             res[r["long"]] = res[r["short"]]
     return res
+
+
+# ───────────── ночной пересчёт: одна строка на менеджера и день ─────────────
+DAILY_SCHEMA = """CREATE TABLE IF NOT EXISTS kpi_daily (
+    vats_login TEXT NOT NULL, day TEXT NOT NULL, data_json TEXT NOT NULL, built_at TEXT NOT NULL,
+    PRIMARY KEY (vats_login, day))"""
+SUM_KEYS = ("out", "talk", "minutes", "rated", "next", "lost", "need", "objects", "cards")
+
+
+def ensure_daily(conn: sqlite3.Connection) -> None:
+    conn.execute(DAILY_SCHEMA)
+    conn.commit()
+
+
+def daily_data(conn: sqlite3.Connection, login: str, day: str, talk_sec: int, coach_map: dict) -> dict:
+    b = build(conn, login, day, day, talk_sec, coach_map)
+    d = {k: b["total"][k] for k in SUM_KEYS}
+    d["outcomes"] = b["outcomes"]
+    d["script_raw"] = b["script_raw"]
+    return d
+
+
+def rebuild(conn: sqlite3.Connection, logins: list[str], since: str, until: str, talk_sec: int = 20) -> int:
+    """Пересчитать строки kpi_daily за период (включительно). Возвращает число записанных дней."""
+    from datetime import date, datetime, timedelta, timezone
+    ensure_daily(conn)
+    n = 0
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for login in logins:
+        cm = coach_for_login(conn, login)
+        d = date.fromisoformat(since)
+        end = date.fromisoformat(until)
+        while d <= end:
+            day = d.isoformat()
+            data = daily_data(conn, login, day, talk_sec, cm)
+            conn.execute("INSERT OR REPLACE INTO kpi_daily VALUES (?,?,?,?)", (login, day, json.dumps(data, ensure_ascii=False), now))
+            n += 1
+            d += timedelta(days=1)
+        conn.commit()
+    return n
+
+
+def load_daily(conn: sqlite3.Connection, login: str, since: str, until: str) -> list[dict] | None:
+    """Строки кэша за период; None — кэша нет (таблицы нет или она пуста для этого человека)."""
+    try:
+        rows = conn.execute("select day, data_json from kpi_daily where vats_login=? and day between ? and ?", (login, since, until)).fetchall()
+    except sqlite3.OperationalError:
+        return None
+    if not rows:
+        return None
+    return [{"day": r["day"], **json.loads(r["data_json"])} for r in rows]
+
+
+def aggregate(rows: list[dict]) -> dict:
+    """Сложить дни: те же показатели, что build()['total'] (кроме разных клиентов — их нельзя сложить по дням)."""
+    t = {k: sum(r[k] for r in rows) for k in SUM_KEYS}
+    t["days"] = sum(1 for r in rows if r["out"])
+    outcomes = {k: sum(r["outcomes"].get(k, 0) for r in rows) for k in OUTCOMES}
+    raw = {k: [sum(r["script_raw"].get(k, [0, 0])[0] for r in rows), sum(r["script_raw"].get(k, [0, 0])[1] for r in rows)] for k, _ in SCRIPT}
+    t["talk_pct"] = _pct(t["talk"], t["out"]); t["next_pct"] = _pct(t["next"], t["rated"]); t["lost_pct"] = _pct(t["lost"], t["rated"])
+    t["done_pct"] = _pct(outcomes["договорились"], t["rated"])
+    vals = [round(100 * v[0] / (2 * v[1])) for v in raw.values() if v[1]]
+    return {"t": t, "script": round(sum(vals) / len(vals)) if vals else None}

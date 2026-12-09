@@ -8,5 +8,6 @@ User=claude
 Group=claude
 UMask=0002
 WorkingDirectory=/home/claude/dashboard
-ExecStart=/bin/sh -c '/home/claude/dashboard/.venv/bin/python scripts/coach_report.py --login кудрин --login ткачевин --login никитин --date "$(date +%%F)" --no-summary'
+ExecStart=/bin/sh -c '/home/claude/dashboard/.venv/bin/python scripts/coach_report.py --date "$(date +%%F)" --no-summary'
+ExecStartPost=/home/claude/dashboard/.venv/bin/python scripts/kpi_rebuild.py --days 2
 TimeoutStartSec=20min

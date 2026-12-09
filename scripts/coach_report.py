@@ -238,7 +238,7 @@ def main() -> int:
     days = [a.date] if a.date else [str(yesterday - timedelta(days=i)) for i in reversed(range(max(a.days, 1)))]
     sent = 0
     for day in days:
-        for login in (a.login or LOGINS):
+        for login in (a.login or default_logins(conn)):
             dept = conn.execute("SELECT dept FROM managers WHERE vats_login=?", (login,)).fetchone()[0]
             text = process(conn, settings, login, dept, day, redo=a.redo, summary=not a.no_summary)
             if not text:
@@ -250,6 +250,13 @@ def main() -> int:
     if a.apply:
         print(f"отправлено сообщений: {sent}")
     return 0
+
+
+def default_logins(conn) -> list[str]:
+    """Кого разбирать по умолчанию: все активные менеджеры прозвона и поиска из базы (отдел растёт — код менять не нужно).
+    Запасной список — если таблица managers вдруг пуста."""
+    rows = conn.execute("SELECT vats_login FROM managers WHERE active=1 AND is_demo=0 AND dept IN ('прозвон','поиск') ORDER BY vats_login").fetchall()
+    return [r[0] for r in rows] or list(LOGINS)
 
 
 def guarded() -> int:

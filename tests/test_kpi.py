@@ -66,3 +66,21 @@ def test_calls_list_matches_counts():
     assert L("lost") == ["LONGUID00000"] and len(L("lost")) == b["lost"]
     assert L("next") == ["LONGUID00001"] and L("bad_next_day_time") == ["LONGUID00000"] and L("ok_next_day_time") == ["LONGUID00001"]
     assert len(L("rated")) == b["rated"] == 2
+
+
+def test_daily_cache_equals_live(tmp_path):
+    c = _db()
+    c.executescript("create table managers(vats_login text, display_name text);")
+    for d, s in (("2026-12-01", 60), ("2026-12-02", 70), ("2026-12-02", 5)):
+        c.execute("insert into calls values(?,?,?,?,?,?,?,0)", (f"LONGUID{d[-2:]}{s:03d}", "ткачевин", "79000000001", "out", "", d, s))
+    c.execute("insert into coach_calls values('LONGUID01060','ткачевин','2026-12-01',?)",
+              (json.dumps({"relevant": True, "next_date": "2026-12-09", "outcome": "договорились", "script": {"past": 2, "price": 0}}),))
+    c.execute("insert into coach_calls values('LONGUID02070','ткачевин','2026-12-02',?)",
+              (json.dumps({"relevant": True, "lost_chance": True, "outcome": "отказ", "script": {"past": 0}}),))
+    live = kpi.team(c, [("ткачевин", "Т")], "2026-12-01", "2026-12-02", "2026-12-02", 20, weeks=2)["people"][0]
+    assert kpi.rebuild(c, ["ткачевин"], "2026-12-01", "2026-12-02", 20) == 2
+    cached = kpi.team(c, [("ткачевин", "Т")], "2026-12-01", "2026-12-02", "2026-12-02", 20, weeks=2)["people"][0]
+    for k in ("out", "talk", "rated", "next", "lost", "talk_pct", "next_pct", "lost_pct", "done_pct"):
+        assert live["t"][k] == cached["t"][k], k
+    assert live["script"] == cached["script"] == 25
+    assert [s["talk"] for s in live["series"]] == [s["talk"] for s in cached["series"]]

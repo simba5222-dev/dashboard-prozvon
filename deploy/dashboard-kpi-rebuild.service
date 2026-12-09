@@ -1,0 +1,12 @@
+[Unit]
+Description=Дашборд: ночной пересчёт показателей менеджеров (kpi_daily) для страницы «Аналитика звонков»
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=claude
+Group=claude
+UMask=0002
+WorkingDirectory=/home/claude/dashboard
+ExecStart=/home/claude/dashboard/.venv/bin/python scripts/kpi_rebuild.py --days 14
+TimeoutStartSec=20min

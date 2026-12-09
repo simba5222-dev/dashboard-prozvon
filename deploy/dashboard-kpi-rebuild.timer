@@ -1,0 +1,10 @@
+[Unit]
+Description=Дашборд: пересчёт показателей менеджеров каждую ночь в 03:10
+
+[Timer]
+OnCalendar=*-*-* 03:10:00
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target
