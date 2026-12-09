@@ -126,7 +126,31 @@ def build(conn, login: str, since: str, until: str, talk_sec: int = 15) -> dict:
         "select substr(created_at,1,10) d, count(*) n from transport_cards where responsible_id=(select synergy_user from managers where vats_login=?) "
         "and substr(created_at,1,10) between ? and ? group by 1 order by 1", (login, since, until)).fetchall()
     proposed = sum(1 for r in conn.execute("select call_uid from ai_transport_adds") if r[0] in checks)
+    cm = kpi.coach_for_login(conn, login)
+    outcomes = {k: 0 for k in kpi.OUTCOMES}; skill = {k: [0.0, 0] for k, _ in kpi.SEARCH_SKILLS}
+    rated = lost = 0
+    days: dict[str, dict] = {}
+    for r in calls:
+        d = days.setdefault(r["local_date"], {"date": r["local_date"], "talk": 0, "rated": 0, "lost": 0})
+        d["talk"] += 1
+        j = cm.get(r["uid"])
+        if not j or not j.get("relevant"):
+            continue
+        rated += 1; d["rated"] += 1
+        lost += bool(j.get("lost_chance")); d["lost"] += bool(j.get("lost_chance"))
+        if j.get("outcome") in outcomes:
+            outcomes[j["outcome"]] += 1
+        for k, v in (j.get("skills") or {}).items():
+            if k in skill and isinstance(v, (int, float)):
+                skill[k][0] += v; skill[k][1] += 1
+    skills = [{"key": k, "name": n, "avg": round(skill[k][0] / skill[k][1], 2) if skill[k][1] else None, "n": skill[k][1]}
+              for k, n in kpi.SEARCH_SKILLS]
+    for d in days.values():
+        d["out"] = conn.execute("select count(*) from calls k where k.vats_login=? and k.direction='out' and k.is_demo=0 and k.local_date=? and "
+                                + NOT_TWIN.format(a="k"), (login, d["date"])).fetchone()[0]
     return {
+        "rated": rated, "lost": lost, "outcomes": outcomes, "skills": skills,
+        "days": sorted(days.values(), key=lambda x: x["date"], reverse=True),
         "base": base, "contacts": contacts,
         "freq": {"one": sum(1 for v in cnt.values() if v == 1), "few": sum(1 for v in cnt.values() if 2 <= v <= 3),
                  "many": sum(1 for v in cnt.values() if v >= 4), "max": max(cnt.values()) if cnt else 0},

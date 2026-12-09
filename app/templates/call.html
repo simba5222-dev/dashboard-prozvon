@@ -125,6 +125,13 @@
     {% endfor %}
     </tbody></table>
     {% if co.script_note %}<p class="dim">{{ co.script_note }}</p>{% endif %}
+    {% elif co.skills %}
+    <table><tbody>
+    {% for k, n in [("intro","Представился и объяснил, что ищет"),("request","Точно назвал технику, дату, место и объём"),("availability","Выяснил, есть ли техника на дату"),("price","Цена, единица, НДС"),("busy_date","Если занято — спросил, когда освободится"),("more","Спросил, что ещё есть в парке"),("next_step","Закрепил договорённость"),("tone","Тон"),("history","Помнил историю клиента"),("need","Выяснил потребность"),("objects","Узнал объекты"),("decision","Выяснил, кто решает"),("upsell","Предложил ещё"),("objection","Отработал возражение")] %}
+    {% if k in co.skills %}{% set v = co.skills.get(k) %}
+    <tr><td>{{ n }}</td><td>{% if v is none %}<span class="dim">не требовалось</span>{% elif v == 2 %}✅ сделал{% elif v == 1 %}🟡 частично{% else %}❌ не сделал{% endif %}</td></tr>{% endif %}
+    {% endfor %}
+    </tbody></table>
     {% else %}<p class="dim">Пункты скрипта для этого звонка не считались (разбор сделан до их введения).</p>{% endif %}
     {% for g in co.good %}<p>👍 {{ g.what }}<br><span class="dim">«{{ g.quote }}»</span></p>{% endfor %}
     {% for b in co.bad %}<p>👎 {{ b.what }}<br><span class="dim">«{{ b.quote }}»</span><br>Лучше: {{ b.better }}</p>{% endfor %}

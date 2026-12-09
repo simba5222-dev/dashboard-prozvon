@@ -191,6 +191,15 @@ for _k, _n in SCRIPT:
     METRICS["ok_" + _k] = "Сделано: " + _n[3:]
 
 
+SEARCH_SKILLS = [("intro", "Представился и объяснил, что ищет"), ("request", "Точно назвал технику, дату, место и объём"),
+                 ("availability", "Выяснил, есть ли техника на дату"), ("price", "Узнал цену, единицу и НДС"),
+                 ("busy_date", "Если занято — спросил, когда освободится"), ("more", "Спросил, что ещё есть в парке"),
+                 ("next_step", "Закрепил договорённость: бронь, перезвон, время"), ("tone", "Тон")]
+for _k, _n in SEARCH_SKILLS + SKILLS:
+    METRICS.setdefault("sk0_" + _k, "Не сделано: " + _n)
+    METRICS.setdefault("sk2_" + _k, "Сделано хорошо: " + _n)
+
+
 def calls_list(conn: sqlite3.Connection, logins: list[str], since: str, until: str, metric: str,
                talk_sec: int = 20, outcome: str = "", limit: int = 3000) -> list[dict]:
     """Звонки, из которых сложена цифра на странице: тот же отбор, что в build(), но построчно."""
@@ -241,6 +250,9 @@ def calls_list(conn: sqlite3.Connection, logins: list[str], since: str, until: s
                 if c is not None:
                     f = bool(c["need_filled"] if "need" in metric else c["objects_filled"])
                     keep = f if metric in ("need", "objects") else not f
+            elif metric.startswith(("sk0_", "sk2_")) and cj:
+                v = (cj.get("skills") or {}).get(metric.split("_", 1)[1])
+                keep = (v == 0) if metric.startswith("sk0_") else (v == 2)
             elif metric.startswith(("bad_", "ok_")) and cj:
                 v = (cj.get("script") or {}).get(metric.split("_", 1)[1])
                 keep = (v == 0) if metric.startswith("bad_") else (v == 2)

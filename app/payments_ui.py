@@ -597,6 +597,7 @@ def deal_info(cl: SynergyClient, conn, ids: list[str], max_fetch: int = 40, forc
         view = _deal_view(d["data"], inc, set(), frozenset())
         out[did] = view
         conn.execute("INSERT OR REPLACE INTO pay_deals VALUES (?,?,?)", (did, json.dumps(view, ensure_ascii=False), now))
+        conn.commit()   # сразу, а не после цикла: до 40 чтений по 0,35 с держали запись в базе ~14 с, и чужая разноска ждала (09.12.2026)
     conn.commit()
     return out
 
@@ -1171,8 +1172,7 @@ def _alloc_warnings(cl, conn, pid: str, parts: list[dict], amount: float) -> lis
         label = f"сделка №{d.get('number')}"
         if d.get("total") and p["amount"] > (d.get("left") or 0) + 0.005:
             out.append(f"{label}: платёж {p['amount']:,.2f} ₽ больше остатка по сделке ({(d.get('left') or 0):,.2f} ₽) — будет переплата".replace(",", " "))
-        elif not d.get("total"):
-            out.append(f"{label}: у сделки не указана сумма, остаток неизвестен")
+        # «у сделки не указана сумма» не предупреждаем (решение владельца 09.12.2026): сотрудники не будут подтверждать на каждой новой сделке
         if _CLOSED_STAGE.search(d.get("stage") or ""):
             out.append(f"{label}: этап «{d.get('stage')}»")
         if payer_inn and d.get("client_id"):
