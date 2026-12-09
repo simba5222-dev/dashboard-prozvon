@@ -1,0 +1,10 @@
+[Unit]
+Description=Финансы (офис): автопривязка счетов 1С к сделкам по запросам менеджеров
+
+[Timer]
+OnBootSec=4min
+OnUnitActiveSec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

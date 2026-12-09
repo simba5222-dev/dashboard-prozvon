@@ -226,6 +226,7 @@ class Settings(BaseSettings):
     pay_new_to_work: bool = Field(default=True, description="После разноски платежа (и привязки наличных) сделку на этапе «Новый» переводить на «Работаем» (решение владельца 08.12.2026).")
     period_unlock_field: str = Field(default="", description="Поле сделки (например custom-12345), которым в CRM включается «запрет редактирования»: перед возвратом этапа в него пишется period_unlock_value. Пусто — снимать нечем.")
     period_unlock_value: str = Field(default="", description="Что записать в period_unlock_field, чтобы снять запрет (пусто — очистить поле).")
+    invoice_autobind: str = Field(default="off", description="Автопривязка счёта 1С к сделке по запросу менеджера (ИНН, сумма, адрес, дата работ): off — выключена, show — только план владельцу в MAX, on — привязывает сама.")
     payment_auto: str = Field(default="off", description="Автопривязка платежа к сделкам по номеру счёта в назначении: off — выключена, show — только план владельцу в MAX, ничего не пишет, on — разносит сама.")
     period_notify_user: str = Field(default="15348652", description="Кому в личку MAX слать отчёт о закрытии периода (user_id).")
     invoice_chat_id: str = Field(default="", description="Номер группы MAX «Счета менеджеров».")

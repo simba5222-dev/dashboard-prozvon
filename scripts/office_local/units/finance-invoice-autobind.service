@@ -1,0 +1,11 @@
+[Unit]
+Description=Финансы (офис): автопривязка счетов 1С к сделкам по запросам менеджеров
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=user
+WorkingDirectory=/home/user/finance
+EnvironmentFile=/home/user/finance/secrets.conf
+ExecStart=/home/user/finance/.venv/bin/python scripts/invoice_autobind.py
+TimeoutStartSec=15min

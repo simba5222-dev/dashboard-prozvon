@@ -25,7 +25,7 @@ OWNER = "15348652"
 CA = "/home/claude/max/app/certs/russian_trusted.pem"
 # служба -> через сколько секунд тишины бить тревогу (интервал таймера x3, недельная — 8 суток)
 SERVICES = {"payments": 3600, "invoices": 1800, "deal-payments": 3600, "period-close": 1800,
-            "payment-auto": 1800, "uat-autoload": 7200, "balances": 8 * 86400}
+            "payment-auto": 1800, "invoice-autobind": 3600, "uat-autoload": 7200, "balances": 8 * 86400}
 
 
 def conf(key):
