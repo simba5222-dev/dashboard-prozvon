@@ -92,6 +92,10 @@ def main() -> int:
         conn.execute("INSERT OR REPLACE INTO invoice_autobind_log VALUES (?,?,?,?,?,?)", (d["inv_id"], str(d["deal_id"] or ""), now, mode, res, note[:300]))
         conn.commit()
         n[res] += 1
+    import threading
+    for t in threading.enumerate():       # автосчёт после привязки идёт фоновым потоком: без ожидания процесс завершится раньше него
+        if t.name == "invoice-auto":
+            t.join(timeout=600)
     if not a.dry:
         print(f"режим {mode}: {n}")
     return 0
