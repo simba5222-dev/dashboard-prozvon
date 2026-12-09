@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Каналы рекламы — дашборд{% endblock %}
+{% block content %}
+{% set q = base ~ '/channels?days=' ~ days %}
+<div class="pagehead">
+  <div class="t">
+    <h1>Каналы рекламы</h1>
+    <p class="crumbs">Что происходит с рекламным звонком дальше: заявка → сделка → оплата. Канал определяется по номеру, на который позвонил клиент.
+      Данные склада на <b>{{ stamp }}</b> · звонков в выборке: <b>{{ n }}</b></p>
+  </div>
+  <span class="seg">
+    {% for d, l in ((7, '7 дн.'), (30, '30 дн.'), (0, 'всё время')) %}<a class="{{ 'on' if days == d }}" href="{{ base }}/channels?days={{ d }}">{{ l }}</a>{% endfor %}
+  </span>
+</div>
+
+<div class="panel">
+  <div class="panel-head"><h2>Воронка по каналам</h2>
+    <span class="dim">нажмите на число — увидите сами звонки, заявки и сделки</span></div>
+  <div class="panel-body scroll">
+    {% if not stats %}
+    <div class="empty"><b>Данных пока нет</b>Склад обновляется раз в 30 минут.</div>
+    {% else %}
+    <table class="cmp">
+      <tr><th>Канал</th>{% for k, l, h in stages %}<th class="num" title="{{ h }}">{{ l }}</th>{% endfor %}
+          <th class="num" title="Сумма заказчику (Сумма З) по оплаченным сделкам — из финансов сделок 1С">Сумма З, ₽</th>
+          <th class="num" title="Сумма З минус Сумма И (исполнителю) по оплаченным сделкам — это дельта, а не итоговая маржа">Дельта, ₽</th></tr>
+      <tr class="dim"><td>откуда число</td>{% for k, l, h in stages %}<td class="num" style="font-size:11px;white-space:normal;min-width:90px">{{ h }}</td>{% endfor %}
+          <td class="num" style="font-size:11px">финансы сделок (1С УАТ-Тест)</td><td class="num" style="font-size:11px">Сумма З − Сумма И</td></tr>
+      {% for name, s in stats %}
+      <tr{% if name == channel %} style="background:var(--accent-soft)"{% endif %}>
+        <td><a href="{{ q }}&channel={{ name|urlencode }}"><b>{{ name }}</b></a></td>
+        {% for k, l, h in stages %}
+        <td class="num">{% if s[k] %}<a href="{{ q }}&channel={{ name|urlencode }}&stage={{ k }}">{{ s[k] }}</a>{% else %}<span class="dim">0</span>{% endif %}
+          {% if k != 'calls' and s['calls'] %}<div class="dim" style="font-size:11px">{{ (100 * s[k] / s['calls'])|round|int }}%</div>{% endif %}</td>
+        {% endfor %}
+        <td class="num">{{ '{:,.0f}'.format(s.sum_z).replace(',', ' ') if s.sum_z else '—' }}</td>
+        <td class="num">{{ '{:,.0f}'.format(s.delta).replace(',', ' ') if s.delta else '—' }}</td>
+      </tr>
+      {% endfor %}
+      <tr style="font-weight:600"><td>Всего</td>
+        {% for k, l, h in stages %}<td class="num"><a href="{{ q }}&stage={{ k }}">{{ total[k] }}</a></td>{% endfor %}
+        <td class="num">{{ '{:,.0f}'.format(total.sum_z).replace(',', ' ') if total.sum_z else '—' }}</td>
+        <td class="num">{{ '{:,.0f}'.format(total.delta).replace(',', ' ') if total.delta else '—' }}</td></tr>
+    </table>
+    <p class="dim" style="margin-top:12px">Проценты — доля от всех звонков канала. <b>Оплата и суммы пока занижены</b>:
+      платежи привязаны к сделкам вручную (60 из 535), а финансы сделок есть не по всем. Это не качество канала —
+      полную картину даст интеграция 1С УАТ. Расходов на рекламу здесь ещё нет, поэтому маржи по каналу пока нет.</p>
+    {% endif %}
+  </div>
+</div>
+
+{% if channel or stage %}
+<div class="panel">
+  <div class="panel-head"><h2>{{ channel or 'Все каналы' }} · {{ stage_label }}</h2>
+    <span class="dim">{{ detail|length }}{% if detail|length >= 300 %}+{% endif %} звонков</span></div>
+  <div class="panel-body scroll">
+    {% if not detail %}<div class="empty"><b>Здесь пусто</b>В выбранном периоде таких звонков нет.</div>{% else %}
+    <table class="cmp">
+      <tr><th>Когда</th><th>Канал</th><th>Клиент</th><th class="num">Сек.</th><th>Заявка</th><th>Сделка</th><th>Оплата</th></tr>
+      {% for r in detail %}
+      <tr>
+        <td class="mono" style="white-space:nowrap">{{ (r.started_at or '')[:16]|replace('T', ' ') }}</td>
+        <td>{{ r.channel }}<div class="dim">{{ r.grp or '' }}</div></td>
+        <td>{% if r.contact_id %}<a href="{{ synergy }}/contacts/{{ r.contact_id }}" target="_blank">+7{{ r.phone10 }}</a>{% else %}+7{{ r.phone10 }}<div class="dim">нет в CRM</div>{% endif %}</td>
+        <td class="num">{{ r.duration_sec }}</td>
+        <td>{% if r.order_id %}<a href="{{ synergy }}/orders/{{ r.order_id }}" target="_blank">№{{ r.order_number }}</a>
+            <div class="dim">{{ r.order_stage or '—' }}{% if r.order_source %} · {{ r.order_source }}{% endif %}</div>{% else %}<span class="dim">—</span>{% endif %}</td>
+        <td>{% if r.deal_id %}<a href="{{ synergy }}/deals/{{ r.deal_id }}" target="_blank">№{{ r.deal_number or r.deal_id }}</a>
+            <div class="dim">{{ r.deal_stage or '—' }}</div>{% else %}<span class="dim">—</span>{% endif %}</td>
+        <td>{% if r.paid %}<b>да</b>{% if r.sum_z %}<div class="dim">{{ '{:,.0f}'.format(r.sum_z).replace(',', ' ') }} ₽</div>{% endif %}{% else %}<span class="dim">—</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </table>{% endif %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

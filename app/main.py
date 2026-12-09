@@ -1223,6 +1223,63 @@ async def record_file(request: Request, uid: str) -> Any:
 
 
 
+CHANNELS_FILE = Path(__file__).resolve().parents[1] / "data" / "warehouse" / "channels.json"
+CHANNEL_STAGES = [
+    ("calls", "Звонков", "все входящие на линию канала", lambda r: True),
+    ("talked", "Разговор ≥ 20 с", "длительность звонка из ВАТС не меньше 20 секунд", lambda r: r["talked"]),
+    ("client", "Клиент в CRM", "по телефону звонившего найден контакт Synergy", lambda r: bool(r["contact_id"])),
+    ("order", "Заявка", "у контакта есть заявка, созданная в течение 3 часов после звонка", lambda r: bool(r["order_id"])),
+    ("won", "Заявка выиграна", "заявка на этапе типа «выиграна» в Synergy", lambda r: r["order_kind"] == "won"),
+    ("deal", "Сделка", "заявка связана со сделкой в Synergy", lambda r: bool(r["deal_id"])),
+    ("paid", "Оплата", "по сделке есть платёж-приход (платежи Synergy) или сумма оплат в финансах сделки (1С)", lambda r: r["paid"]),
+]
+
+
+def _channels_data() -> tuple[list[dict], str]:
+    try:
+        rows = json.loads(CHANNELS_FILE.read_text(encoding="utf-8"))
+        stamp = datetime.fromtimestamp(CHANNELS_FILE.stat().st_mtime).strftime("%d.%m %H:%M")
+    except (OSError, ValueError):
+        return [], "нет данных"
+    return rows, stamp
+
+
+@app.get("/channels", response_class=HTMLResponse)
+async def channels_page(request: Request, channel: str = "", stage: str = "", days: int = 0) -> Any:
+    """Каналы рекламы: воронка звонок → заявка → сделка → оплата, с раскрытием до списка звонков (09.12.2026).
+
+    Данные — из склада (mart.ad_call_funnel), файл выгружает scripts/warehouse_ads.sh после каждой загрузки.
+    """
+    ctx = _base_context(request)
+    if ctx["manager_view"]:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404)
+    rows, stamp = _channels_data()
+    if days:
+        cut = (date.today() - timedelta(days=days)).isoformat()
+        rows = [r for r in rows if (r["started_at"] or "")[:10] >= cut]
+    stats: dict[str, dict] = {}
+    for r in rows:
+        s = stats.setdefault(r["channel"], {k: 0 for k, *_ in CHANNEL_STAGES} | {"sum_z": 0.0, "delta": 0.0})
+        for key, _l, _h, fn in CHANNEL_STAGES:
+            if fn(r):
+                s[key] += 1
+        if r["paid"]:
+            s["sum_z"] += r["sum_z"] or 0
+            s["delta"] += (r["sum_z"] or 0) - (r["sum_i"] or 0) if r["sum_z"] is not None else 0
+    order = sorted(stats.items(), key=lambda kv: -kv[1]["calls"])
+    total = {k: sum(s[k] for _, s in order) for k in (*[k for k, *_ in CHANNEL_STAGES], "sum_z", "delta")}
+    detail = []
+    if channel or stage:
+        fn = next((f for k, _l, _h, f in CHANNEL_STAGES if k == stage), CHANNEL_STAGES[0][3])
+        detail = [r for r in rows if (not channel or r["channel"] == channel) and fn(r)][:300]
+    ctx.update(stages=[(k, l, h) for k, l, h, _ in CHANNEL_STAGES], stats=order, total=total, channel=channel, stage=stage,
+               days=days, detail=detail, stamp=stamp, n=len(rows),
+               stage_label=next((l for k, l, *_ in CHANNEL_STAGES if k == stage), "Звонков"),
+               synergy="https://app.synergycrm.ru")
+    return TEMPLATES.TemplateResponse("channels.html", ctx)
+
+
 @app.get("/outbound", response_class=HTMLResponse)
 async def outbound_page(request: Request, days: int = 7, kind: str = "requests") -> Any:
     """Поток 5: заявки из исходящих звонков менеджеров (09.12.2026)."""

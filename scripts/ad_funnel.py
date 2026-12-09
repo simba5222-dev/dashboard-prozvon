@@ -45,13 +45,13 @@ def main():
     phones = sorted({p10(c["phone"]) for c in calls if p10(c["phone"])})
     print(f"звонков {len(calls)}, телефонов {len(phones)}, контактов в кэше {len(contacts)}", flush=True)
     for n, ph in enumerate(phones, 1):
-        if ph in contacts:
-            continue
-        cid = known.get(ph)
+        if ph in contacts and time.time() - contacts[ph].get("at", 0) < 12 * 3600:
+            continue                       # свежая запись; старше 12 ч — перечитываем: этапы заявок меняются
+        cid = known.get(ph) or (contacts.get(ph) or {}).get("contact_id")
         if not cid:
             c = co.find_contact(cl, ph)
             cid = str(c["id"]) if c else ""
-        rec = {"contact_id": cid, "orders": [], "deals": []}
+        rec = {"contact_id": cid, "orders": [], "deals": [], "at": time.time()}
         if cid:
             for kind in ("orders",):
                 try:
