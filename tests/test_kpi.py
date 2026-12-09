@@ -35,3 +35,17 @@ def test_build_counts():
 def test_empty_period():
     r = kpi.build(_db(), "ткачевин", "2026-12-01", "2026-12-02")
     assert r["total"]["out"] == 0 and r["total"]["talk_pct"] is None and r["rows"] == []
+
+
+def test_twin_calls_counted_once_and_script():
+    c = _db()
+    c.execute("insert into calls values('LONGUID00001','ткачевин','79000000001','out','','2026-12-01',50,0)")
+    c.execute("insert into calls values('123456','ткачевин','+79000000001','out','','2026-12-01',50,0)")   # двойник из Synergy
+    c.execute("insert into coach_calls values('LONGUID00001','ткачевин','2026-12-01',?)",
+              (json.dumps({"relevant": True, "script": {"past": 2, "price": 0, "objection": None}}),))
+    c.execute("insert into coach_calls values('123456','ткачевин','2026-12-01',?)",
+              (json.dumps({"relevant": True, "script": {"past": 0}}),))
+    r = kpi.build(c, "ткачевин", "2026-12-01", "2026-12-01")
+    assert r["total"]["out"] == 1 and r["total"]["rated"] == 1
+    sc = {s["key"]: s["pct"] for s in r["script"]}
+    assert sc["past"] == 100 and sc["price"] == 0 and sc["objection"] is None

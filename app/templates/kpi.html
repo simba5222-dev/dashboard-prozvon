@@ -28,6 +28,12 @@
 <div class="card"><div class="card-head"><h2>{{ manager.display_name or vats_login }}</h2>
 <span class="sub">{{ since }}…{{ until }} · показатели тёплого прозвона</span></div>
 <div class="card-body">
+<h3>Скрипт разговора (доля от максимума по разобранным, 100% — всегда делает точно)</h3>
+<table><tbody>
+{% for s in k.script %}<tr><td>{{ s.name }}</td><td class="num">{{ pc(s.pct) }}</td>
+<td><span class="bar" style="width:{{ ((s.pct or 0)*1.6)|int }}px"></span></td><td class="num dim">{{ s.n }}</td></tr>{% endfor %}
+</tbody></table>
+<p class="note">Пункты по новому разбору считаются с момента его включения, раньше их в разборе не было. Шестой пункт (запись в карточке) берётся из CRM, а не из разговора.</p>
 <h3>1. Работа</h3>
 <div class="grid">
   <div class="t"><b>{{ k.total.out }}</b><span>исходящих ({{ k.total.per_day }} в рабочий день, дней: {{ k.total.days }})</span></div>

@@ -46,7 +46,11 @@ def day_calls(conn, login: str, day: str) -> list[dict]:
     rows = conn.execute(
         """SELECT k.uid, k.started_at, k.duration_sec, k.client_phone, t.text
            FROM calls k LEFT JOIN transcripts t ON t.call_uid = k.uid
-           WHERE k.vats_login=? AND k.local_date=? AND k.direction='out' ORDER BY k.started_at""", (login, day)).fetchall()
+           WHERE k.vats_login=? AND k.local_date=? AND k.direction='out'
+             AND NOT (length(k.uid)<12 AND EXISTS (SELECT 1 FROM calls b WHERE b.vats_login=k.vats_login AND b.direction=k.direction
+                 AND b.local_date=k.local_date AND length(b.uid)>=12 AND b.duration_sec=k.duration_sec
+                 AND substr(replace(b.client_phone,'+',''),-10)=substr(replace(k.client_phone,'+',''),-10)))
+           ORDER BY k.started_at""", (login, day)).fetchall()
     return [dict(uid=r[0], when=(datetime.fromisoformat(str(r[1])) + timedelta(hours=TZ_HOURS)).strftime("%H:%M"), dur=int(r[2] or 0), phone=r[3] or "", text=r[4]) for r in rows]
 
 

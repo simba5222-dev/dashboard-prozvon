@@ -14,7 +14,18 @@ SKILLS = [("intro", "Представился"), ("history", "Помнил ис�
           ("objects", "Узнал объекты"), ("decision", "Выяснил, кто решает"), ("price", "Назвал цену"),
           ("upsell", "Предложил ещё"), ("objection", "Отработал возражение"),
           ("next_step", "Договорился о следующем шаге"), ("tone", "Тон")]
+SCRIPT = [("past", "1. Назвал конкретное прошлое клиента"), ("object_month", "2. Узнал объект и месяц старта"),
+          ("price", "3. Назвал технику и цену"), ("objection", "4. Отработал возражение"),
+          ("next_day_time", "5. Назвал день и время следующего шага")]
 OUTCOMES = ["договорились", "перезвон назначен", "не решено", "отказ", "не по делу"]
+
+
+# Один звонок приходит дважды: из ВАТС (длинный uid) и из Synergy (короткий uid, время по Москве).
+# У Ткачевина с 09.11 таких пар 298 из 2 345 — без этого условия все счётчики завышены на ~13%.
+NOT_TWIN = ("not (length({a}.uid)<12 and exists (select 1 from calls b where b.vats_login={a}.vats_login "
+            "and b.direction={a}.direction and b.local_date={a}.local_date and length(b.uid)>=12 "
+            "and substr(replace(b.client_phone,'+',''),-10)=substr(replace({a}.client_phone,'+',''),-10) "
+            "and b.duration_sec={a}.duration_sec))")
 
 
 def _pct(a: int, b: int):
@@ -30,15 +41,20 @@ def build(conn: sqlite3.Connection, login: str, since: str, until: str, talk_sec
 
     for r in conn.execute(
         "select local_date d, client_phone p, coalesce(duration_sec,0) s from calls "
-        "where vats_login=? and direction='out' and is_demo=0 and local_date between ? and ?",
+        "where vats_login=? and direction='out' and is_demo=0 and local_date between ? and ? and " + NOT_TWIN.format(a="calls"),
             (login, since, until)):
         x = day(r["d"]); x["out"] += 1
         if r["s"] >= talk_sec:
             x["talk"] += 1; x["minutes"] += r["s"] / 60; x["phones"].add(r["p"])
 
+    script_sum = {k: [0.0, 0] for k, _ in SCRIPT}
     outcomes = {k: 0 for k in OUTCOMES}
     skill_sum = {k: [0.0, 0] for k, _ in SKILLS}
-    for r in conn.execute("select local_date d, result_json j from coach_calls where vats_login=? and local_date between ? and ?",
+    for r in conn.execute("select local_date d, result_json j from coach_calls cc where vats_login=? and local_date between ? and ? "
+                          "and not (length(call_uid)<12 and exists (select 1 from calls a join calls b on b.vats_login=a.vats_login "
+                          "and b.direction=a.direction and b.local_date=a.local_date and length(b.uid)>=12 "
+                          "and substr(replace(b.client_phone,'+',''),-10)=substr(replace(a.client_phone,'+',''),-10) "
+                          "and b.duration_sec=a.duration_sec where a.uid=cc.call_uid))",
                           (login, since, until)):
         try:
             j = json.loads(r["j"])
@@ -50,13 +66,16 @@ def build(conn: sqlite3.Connection, login: str, since: str, until: str, talk_sec
         x["next"] += bool(j.get("next_date")); x["lost"] += bool(j.get("lost_chance"))
         if j.get("outcome") in outcomes:
             outcomes[j["outcome"]] += 1
+        for k, v in (j.get("script") or {}).items():
+            if k in script_sum and isinstance(v, (int, float)):
+                script_sum[k][0] += v; script_sum[k][1] += 1
         for k, v in (j.get("skills") or {}).items():
             if k in skill_sum and isinstance(v, (int, float)):
                 skill_sum[k][0] += v; skill_sum[k][1] += 1
 
     for r in conn.execute(
         "select k.local_date d, s.need_filled n, s.objects_filled o from card_checks s join calls k on k.uid=s.call_uid "
-        "where k.vats_login=? and k.direction='out' and k.is_demo=0 and coalesce(k.duration_sec,0)>=? and k.local_date between ? and ?",
+        "where k.vats_login=? and k.direction='out' and k.is_demo=0 and coalesce(k.duration_sec,0)>=? and k.local_date between ? and ? and " + NOT_TWIN.format(a="k"),
             (login, talk_sec, since, until)):
         x = day(r["d"]); x["cards"] += 1; x["need"] += bool(r["n"]); x["objects"] += bool(r["o"])
 
@@ -67,7 +86,7 @@ def build(conn: sqlite3.Connection, login: str, since: str, until: str, talk_sec
     t = {k: sum(r[k] for r in rows) for k in ("out", "talk", "minutes", "rated", "next", "lost", "need", "objects", "cards")}
     t["clients"] = conn.execute(
         "select count(distinct client_phone) from calls where vats_login=? and direction='out' and is_demo=0 "
-        "and coalesce(duration_sec,0)>=? and local_date between ? and ?", (login, talk_sec, since, until)).fetchone()[0]
+        "and coalesce(duration_sec,0)>=? and local_date between ? and ? and " + NOT_TWIN.format(a="calls"), (login, talk_sec, since, until)).fetchone()[0]
     t["days"] = sum(1 for r in rows if r["out"])
     t["per_day"] = round(t["out"] / t["days"]) if t["days"] else 0
     t["talk_pct"] = _pct(t["talk"], t["out"])
@@ -78,4 +97,8 @@ def build(conn: sqlite3.Connection, login: str, since: str, until: str, talk_sec
         r["talk_pct"] = _pct(r["talk"], r["out"]); r["next_pct"] = _pct(r["next"], r["rated"])
     skills = [{"key": k, "name": n, "avg": round(skill_sum[k][0] / skill_sum[k][1], 2) if skill_sum[k][1] else None,
                "n": skill_sum[k][1]} for k, n in SKILLS]
-    return {"total": t, "rows": rows, "outcomes": outcomes, "skills": skills}
+    script = [{"key": k, "name": n, "pct": round(100 * script_sum[k][0] / (2 * script_sum[k][1])) if script_sum[k][1] else None,
+               "n": script_sum[k][1]} for k, n in SCRIPT]
+    script.append({"key": "card", "name": "Запись в карточке (потребность или объекты)", "n": t["cards"],
+                   "pct": _pct(t["need"] + t["objects"], 2 * t["cards"])})
+    return {"script": script, "total": t, "rows": rows, "outcomes": outcomes, "skills": skills}
