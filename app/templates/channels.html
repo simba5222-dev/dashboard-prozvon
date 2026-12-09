@@ -28,9 +28,9 @@
           <td class="num" style="font-size:11px">финансы сделок (1С УАТ-Тест)</td><td class="num" style="font-size:11px">Сумма З − Сумма И</td></tr>
       {% for name, s in stats %}
       <tr{% if name == channel %} style="background:var(--accent-soft)"{% endif %}>
-        <td><a href="{{ q }}&channel={{ name|urlencode }}"><b>{{ name }}</b></a></td>
+        <td><a href="{{ q }}&channel={{ name|urlencode }}#drill"><b>{{ name }}</b></a></td>
         {% for k, l, h in stages %}
-        <td class="num">{% if s[k] %}<a href="{{ q }}&channel={{ name|urlencode }}&stage={{ k }}">{{ s[k] }}</a>{% else %}<span class="dim">0</span>{% endif %}
+        <td class="num">{% if s[k] %}<a href="{{ q }}&channel={{ name|urlencode }}&stage={{ k }}#detail">{{ s[k] }}</a>{% else %}<span class="dim">0</span>{% endif %}
           {% if k != 'calls' and s['calls'] %}<div class="dim" style="font-size:11px">{{ (100 * s[k] / s['calls'])|round|int }}%</div>{% endif %}</td>
         {% endfor %}
         <td class="num">{{ '{:,.0f}'.format(s.sum_z).replace(',', ' ') if s.sum_z else '—' }}</td>
@@ -38,7 +38,7 @@
       </tr>
       {% endfor %}
       <tr style="font-weight:600"><td>Всего</td>
-        {% for k, l, h in stages %}<td class="num"><a href="{{ q }}&stage={{ k }}">{{ total[k] }}</a></td>{% endfor %}
+        {% for k, l, h in stages %}<td class="num"><a href="{{ q }}&stage={{ k }}#detail">{{ total[k] }}</a></td>{% endfor %}
         <td class="num">{{ '{:,.0f}'.format(total.sum_z).replace(',', ' ') if total.sum_z else '—' }}</td>
         <td class="num">{{ '{:,.0f}'.format(total.delta).replace(',', ' ') if total.delta else '—' }}</td></tr>
     </table>
@@ -49,6 +49,7 @@
   </div>
 </div>
 
+<div id="drill"></div>
 {% if channel and items %}
 <div class="panel">
   <div class="panel-head"><h2>{{ channel }}: по объявлениям</h2>
@@ -58,8 +59,8 @@
       <tr><th>Объявление</th>{% for k, l, h in stages %}<th class="num" title="{{ h }}">{{ l }}</th>{% endfor %}</tr>
       {% for iid, title, s in items %}
       <tr{% if iid == item %} style="background:var(--accent-soft)"{% endif %}>
-        <td><a href="{{ q }}&channel={{ channel|urlencode }}&item={{ iid }}"><b>{{ title or ('объявление ' ~ iid) }}</b></a><div class="dim">№{{ iid }}</div></td>
-        {% for k, l, h in stages %}<td class="num">{% if s[k] %}<a href="{{ q }}&channel={{ channel|urlencode }}&item={{ iid }}&stage={{ k }}">{{ s[k] }}</a>{% else %}<span class="dim">0</span>{% endif %}</td>{% endfor %}
+        <td><a href="{{ q }}&channel={{ channel|urlencode }}&item={{ iid }}#detail"><b>{{ title or ('объявление ' ~ iid) }}</b></a><div class="dim">№{{ iid }}</div></td>
+        {% for k, l, h in stages %}<td class="num">{% if s[k] %}<a href="{{ q }}&channel={{ channel|urlencode }}&item={{ iid }}&stage={{ k }}#detail">{{ s[k] }}</a>{% else %}<span class="dim">0</span>{% endif %}</td>{% endfor %}
       </tr>
       {% endfor %}
     </table>
@@ -68,6 +69,7 @@
 </div>
 {% endif %}
 
+<div id="detail"></div>
 {% if channel or stage %}
 <div class="panel">
   <div class="panel-head"><h2>{{ channel or 'Все каналы' }}{% if item %} · объявление №{{ item }}{% endif %} · {{ stage_label }}</h2>
