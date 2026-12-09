@@ -1284,7 +1284,27 @@ async def channels_page(request: Request, channel: str = "", stage: str = "", da
     if channel or stage:
         fn = next((f for k, _l, _h, f in CHANNEL_STAGES if k == stage), CHANNEL_STAGES[0][3])
         detail = [r for r in rows if (not channel or r["channel"] == channel) and (not item or r.get("item_id") == item) and fn(r)][:300]
-    ctx.update(stages=[(k, l, h) for k, l, h, _ in CHANNEL_STAGES], stats=order, total=total, channel=channel, stage=stage,
+    avito = None
+    try:
+        raw = json.loads((CHANNELS_FILE.parent / "avito_cost.json").read_text(encoding="utf-8"))
+        lines = []
+        for it in raw.get("items") or []:
+            sp = float(it["spend"] or 0)
+            lines.append(it | {"spend": sp,
+                               "per_call": sp / it["calls"] if it["calls"] and sp else None,
+                               "per_order": sp / it["orders"] if it["orders"] and sp else None,
+                               "per_won": sp / it["won"] if it["won"] and sp else None})
+        acc = [a for a in raw.get("account") or [] if a["month"] >= "2026-11"]
+        tot = {k: sum(x[k] for x in lines) for k in ("spend", "calls", "orders", "won", "deals")}
+        avito = {"rows": lines, "total": tot,
+                 "per_call": tot["spend"] / tot["calls"] if tot["calls"] else None,
+                 "per_order": tot["spend"] / tot["orders"] if tot["orders"] else None,
+                 "per_won": tot["spend"] / tot["won"] if tot["won"] else None,
+                 "account": sum(float(a["value"] or 0) for a in acc),
+                 "idle": sum(1 for x in lines if x["spend"] > 0 and not x["calls"])}
+    except (OSError, ValueError):
+        pass
+    ctx.update(avito=avito, stages=[(k, l, h) for k, l, h, _ in CHANNEL_STAGES], stats=order, total=total, channel=channel, stage=stage,
                days=days, detail=detail, stamp=stamp, n=len(rows), items=items, item=item,
                item_matched=sum(1 for r in rows if r.get('item_id')),
                stage_label=next((l for k, l, *_ in CHANNEL_STAGES if k == stage), "Звонков"),

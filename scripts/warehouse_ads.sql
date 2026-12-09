@@ -36,3 +36,25 @@ SELECT cd.callid, cd.started_at, COALESCE(NULLIF(cd.channel,''), '(линия б
 CREATE INDEX ad_call_funnel_channel ON mart.ad_call_funnel (channel, started_at);
 GRANT SELECT ON mart.ad_call_funnel TO reader;
 INSERT INTO core.load_log VALUES (now(), 'mart.ad_call_funnel пересобрана');
+
+-- Расходы и стоимость по объявлениям Авито. Окно сравнения — с 1 ноября: данных по звонкам у нас с 22.10, ноябрь+декабрь
+-- (с начала месяца) полные и по расходам, и по звонкам, октябрь — нет.
+DROP TABLE IF EXISTS mart.avito_item_cost;
+CREATE TABLE mart.avito_item_cost AS
+WITH sp AS (
+  SELECT item_id, sum(spend) AS spend, sum(spend_promo) AS spend_promo, sum(spend_presence) AS spend_presence,
+         sum(views) AS views, sum(contacts) AS contacts
+    FROM core.avito_spend WHERE month >= '2026-11' GROUP BY item_id),
+cl AS (
+  SELECT item_id, count(*) AS calls, count(*) FILTER (WHERE talked) AS talked,
+         count(*) FILTER (WHERE order_id IS NOT NULL) AS orders,
+         count(*) FILTER (WHERE order_kind = 'won') AS won,
+         count(*) FILTER (WHERE deal_id IS NOT NULL) AS deals
+    FROM mart.ad_call_funnel WHERE item_id IS NOT NULL AND started_at >= '2026-11-01' GROUP BY item_id)
+SELECT COALESCE(sp.item_id, cl.item_id) AS item_id, i.title,
+       COALESCE(sp.spend, 0) AS spend, COALESCE(sp.spend_promo, 0) AS spend_promo, COALESCE(sp.spend_presence, 0) AS spend_presence,
+       COALESCE(sp.views, 0) AS views, COALESCE(sp.contacts, 0) AS contacts,
+       COALESCE(cl.calls, 0) AS calls, COALESCE(cl.talked, 0) AS talked, COALESCE(cl.orders, 0) AS orders,
+       COALESCE(cl.won, 0) AS won, COALESCE(cl.deals, 0) AS deals
+  FROM sp FULL JOIN cl USING (item_id) LEFT JOIN core.avito_item i ON i.item_id = COALESCE(sp.item_id, cl.item_id);
+GRANT SELECT ON mart.avito_item_cost TO reader;

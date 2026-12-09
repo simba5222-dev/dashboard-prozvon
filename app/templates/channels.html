@@ -94,4 +94,37 @@
   </div>
 </div>
 {% endif %}
+{% if avito %}
+{% macro rub(v) %}{{ '{:,.0f}'.format(v).replace(',', ' ') if v else '—' }}{% endmacro %}
+<div class="panel">
+  <div class="panel-head"><h2>Авито: расходы и стоимость результата</h2>
+    <span class="dim">с 1 ноября 2026 (ноябрь и декабрь с начала месяца) — только за этот период данные по звонкам и расходам полные</span></div>
+  <div class="panel-body scroll">
+    <div class="kpis" style="margin-bottom:14px">
+      <div class="kpi"><div class="n">{{ rub(avito.total.spend) }}</div><div class="l">₽ потрачено на объявления</div></div>
+      <div class="kpi"><div class="n">{{ rub(avito.per_call) }}</div><div class="l">₽ за звонок</div></div>
+      <div class="kpi"><div class="n">{{ rub(avito.per_order) }}</div><div class="l">₽ за заявку</div></div>
+      <div class="kpi"><div class="n">{{ rub(avito.per_won) }}</div><div class="l">₽ за выигранную заявку</div></div>
+    </div>
+    <table class="cmp">
+      <tr><th>Объявление</th><th class="num" title="Расходы Авито на объявление: размещение и продвижение">Расход, ₽</th>
+        <th class="num">Просмотры</th><th class="num" title="Контакты по статистике Авито (телефон + чат)">Контактов</th>
+        <th class="num">Звонков</th><th class="num">Заявок</th><th class="num">Выиграно</th>
+        <th class="num">₽ за звонок</th><th class="num">₽ за заявку</th><th class="num">₽ за выигранную</th></tr>
+      <tr class="dim"><td>откуда число</td><td class="num" style="font-size:11px">Авито API, статистика по объявлению</td><td class="num" style="font-size:11px">Авито API</td><td class="num" style="font-size:11px">Авито API</td>
+        <td class="num" style="font-size:11px">звонки Авито ↔ ВАТС</td><td class="num" style="font-size:11px">CRM Synergy</td><td class="num" style="font-size:11px">CRM Synergy</td>
+        <td class="num" style="font-size:11px">расход ÷ звонки</td><td class="num" style="font-size:11px">расход ÷ заявки</td><td class="num" style="font-size:11px">расход ÷ выигранные</td></tr>
+      {% for it in avito.rows[:40] %}
+      <tr><td><b>{{ it.title or ('объявление ' ~ it.item_id) }}</b><div class="dim">№{{ it.item_id }}</div></td>
+        <td class="num">{{ rub(it.spend) }}</td><td class="num">{{ it.views or '—' }}</td><td class="num">{{ it.contacts or '—' }}</td>
+        <td class="num">{{ it.calls or '—' }}</td><td class="num">{{ it.orders or '—' }}</td><td class="num">{{ it.won or '—' }}</td>
+        <td class="num">{{ rub(it.per_call) }}</td><td class="num">{{ rub(it.per_order) }}</td><td class="num">{{ rub(it.per_won) }}</td></tr>
+      {% endfor %}
+    </table>
+    <p class="dim" style="margin-top:10px">Показаны 40 объявлений с наибольшим расходом. Объявлений, на которые потрачены деньги, но звонков не определено: <b>{{ avito.idle }}</b>.
+      Расходы профиля Авито за этот период: <b>{{ rub(avito.account) }} ₽</b>; по объявлениям распределено {{ rub(avito.total.spend) }} ₽, остальное — комиссии и услуги, которые Авито не относит к объявлению.
+      Звонки считаются только те, у которых определено объявление (телефон и время совпали со звонком ВАТС), поэтому «₽ за звонок» немного завышена.</p>
+  </div>
+</div>
+{% endif %}
 {% endblock %}
