@@ -523,3 +523,16 @@ def test_failed_return_does_not_block_the_next_close(world):
     w.fake.links["documents"]["D1"] = docs              # менеджер снял запрет, приложил рапорт, снова перевёл на этап
     out, _ = close_period(w)
     assert out.startswith("✅ Закрытие периода")
+
+
+def test_undo_allocation_refused_after_period_close_carried_part(world):
+    """Отмена разноски после «переноса остатка» задвоила бы деньги (100 000 + вырезанные 30 000): теперь отказ, ничего не тронуто."""
+    w = world
+    w.fake.add_payment("P1", 500000, number=7)
+    pu._allocate(w.s, "P1", {"user": "Б", "parts": [{"deal_id": "D1", "amount": 500000, "number": 66877}]})
+    w.fake.deals["D1"]["attributes"]["customs"]["custom-11379"] = 60
+    close_period(w)
+    before = executed_on(w, "D1"), sum(1 for _ in w.fake.payments)
+    with pytest.raises(pu._UserError, match="перенесена в другую сделку"):
+        pu._undo(w.s, "P1", {})
+    assert (executed_on(w, "D1"), sum(1 for _ in w.fake.payments)) == before

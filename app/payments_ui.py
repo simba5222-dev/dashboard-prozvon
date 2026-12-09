@@ -1092,6 +1092,8 @@ async def _run(request: Request, fn):
         res = await run_in_threadpool(fn)
         _raw_forget()
         return res
+    except _NeedConfirm as exc:
+        return JSONResponse({"error": str(exc), "confirm": exc.warnings}, status_code=409)
     except _UserError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     except _shadow.ShadowWriteBlocked:
@@ -1104,6 +1106,61 @@ async def _run(request: Request, fn):
 
 class _UserError(Exception):
     pass
+
+
+class _NeedConfirm(_UserError):
+    """Разноска возможна, но сервер нашёл подозрительное: человек должен подтвердить (body['confirmed'])."""
+    def __init__(self, warnings: list[str]):
+        super().__init__("Проверьте: " + "; ".join(warnings))
+        self.warnings = warnings
+
+
+_CLOSED_STAGE = re.compile(r"выигран|проигран|период закрыт|корзин", re.I)
+
+
+def _alloc_warnings(cl, conn, pid: str, parts: list[dict], amount: float) -> list[str]:
+    """Что не так с выбранными сделками и счетами (платёж > остатка сделки, другая компания, оплаченный счёт, закрытая сделка).
+    Только чтение. Не смогли прочитать — молчим: проверка не должна мешать работе при сбое чтения."""
+    out: list[str] = []
+    try:
+        info = deal_info(cl, conn, [p["deal_id"] for p in parts], force=True)
+    except Exception:   # noqa: BLE001
+        logger.exception("проверка разноски: сделки %s", pid)
+        info = {}
+    row = _one(conn, "SELECT payer_inn FROM pay_cache WHERE id=?", (pid,))
+    payer_inn = re.sub(r"\D", "", str((row["payer_inn"] if row else "") or ""))
+    for p in parts:
+        d = info.get(p["deal_id"])
+        if not d:
+            continue
+        label = f"сделка №{d.get('number')}"
+        if d.get("total") and p["amount"] > (d.get("left") or 0) + 0.005:
+            out.append(f"{label}: платёж {p['amount']:,.2f} ₽ больше остатка по сделке ({(d.get('left') or 0):,.2f} ₽) — будет переплата".replace(",", " "))
+        elif not d.get("total"):
+            out.append(f"{label}: у сделки не указана сумма, остаток неизвестен")
+        if _CLOSED_STAGE.search(d.get("stage") or ""):
+            out.append(f"{label}: этап «{d.get('stage')}»")
+        if payer_inn and d.get("client_id"):
+            try:
+                dinn = re.sub(r"\D", "", str(cl.get(f"companies/{d['client_id']}")["data"]["attributes"].get("inn") or ""))
+            except Exception:   # noqa: BLE001
+                dinn = ""
+            if dinn and dinn != payer_inn:
+                out.append(f"{label}: клиент сделки «{d.get('client')}» (ИНН {dinn}), а платит ИНН {payer_inn} — другая компания")
+    for p in parts:
+        if not p.get("invoice_id"):
+            continue
+        try:
+            a = cl.get(f"invoices/{p['invoice_id']}")["data"]["attributes"]
+        except Exception:   # noqa: BLE001
+            continue
+        name = p.get("invoice_number") or p["invoice_id"]
+        bal = _num(a.get("balance"))
+        if a.get("status") == "paid" or (bal is not None and bal <= 0.005):
+            out.append(f"счёт {name} уже оплачен")
+        elif bal is not None and p["amount"] > bal + 0.005:
+            out.append(f"счёт {name}: остаток {bal:,.2f} ₽, а вы разносите {p['amount']:,.2f} ₽".replace(",", " "))
+    return out
 
 
 def _full_payment(cl: SynergyClient, pid: str) -> tuple[dict, dict]:
@@ -1174,6 +1231,10 @@ def _allocate_locked(settings: Settings, conn, pid: str, body: dict) -> dict:
     if total > amount + 0.005:
         raise _UserError(f"Сумма по сделкам ({total:,.2f} ₽) больше суммы платежа ({amount:,.2f} ₽).".replace(",", " "))
     rest = round(amount - total, 2)
+    if not body.get("confirmed"):
+        warns = _alloc_warnings(cl, conn, pid, parts, amount)
+        if warns:
+            raise _NeedConfirm(warns)
     grp = uuid.uuid4().hex[:12]
     marker = f"[разнос {grp}]"
     base_attrs = {"direction": "income", "payment-type": a.get("payment-type") or "non_cash", "purpose": a.get("purpose") or "",
@@ -1348,6 +1409,10 @@ def resume_post(settings: Settings) -> None:
         logger.exception("повтор хвостов разноса")
 
 
+def ids_deal_mismatch(now_ids: dict, head) -> bool:
+    return bool(head["deal_id"]) and str(now_ids.get("deal_id") or "") != str(head["deal_id"])
+
+
 def _undo(settings: Settings, pid: str, body: dict) -> dict:
     conn = _db(settings)
     with _Busy(conn, pid):
@@ -1362,12 +1427,21 @@ def _undo_locked(settings: Settings, conn, pid: str, body: dict) -> dict:
         raise _UserError("Для этого платежа нет разноски, сделанной через эту страницу.")
     grp = head["grp"]
     others = conn.execute("SELECT * FROM pay_allocations WHERE grp=? AND action IN ('part','rest')", (grp,)).fetchall()
+    ids_all = [pid, *[o["new_payment_id"] for o in others]]
+    moved = _one(conn, "SELECT 1 FROM pay_allocations WHERE action='carry' AND undone=0 AND payment_id IN (%s) LIMIT 1" % ",".join("?" * len(ids_all)), tuple(ids_all))
+    if moved:   # закрытие периода перенесло часть денег в новую сделку: отмена вернула бы платежу прежнюю сумму, и деньги задвоились бы
+        raise _UserError("Часть этого платежа перенесена в другую сделку при закрытии периода. Отмена разноски задвоила бы деньги — "
+                         "сначала откатите перенос (кнопка «Рапорт не тот» на запросе УПД) или отмените вручную в Synergy.")
+    now_a, now_ids = _full_payment(cl, pid)
+    if ids_deal_mismatch(now_ids, head) or abs(float(now_a["amount"]) - float(head["amount"])) > 0.005:
+        raise _UserError("Исходный платёж уже изменён вручную (другая сумма или сделка). Отмените вручную в Synergy.")
     for o in others:   # части уже могли изменить вручную — тогда отмена опасна
         try:
             cur = cl.get(f"invoice-payments/{o['new_payment_id']}", include="deal")
         except httpx.HTTPStatusError:
             continue
-        if abs(float(cur["data"]["attributes"]["amount"]) - float(o["amount"])) > 0.005:
+        cdeal = (((cur["data"].get("relationships") or {}).get("deal") or {}).get("data") or {}).get("id")
+        if abs(float(cur["data"]["attributes"]["amount"]) - float(o["amount"])) > 0.005 or (o["deal_id"] and cdeal and str(cdeal) != str(o["deal_id"])):
             raise _UserError(f"Часть платежа №{cur['data']['attributes'].get('number')} уже изменена вручную. Отмените вручную в Synergy.")
     deals = {head["deal_id"], *[o["deal_id"] for o in others if o["deal_id"]]}
     for o in others:

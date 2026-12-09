@@ -424,3 +424,69 @@ def test_async_undo_restores_payment_at_once_and_recounts_in_tail(async_env):
     for r in pu._db(env.settings).execute("SELECT id FROM pay_post WHERE done=0").fetchall():
         pu._run_post(env.settings, r["id"])
     assert env.deals["D1"]["attributes"]["customs"][pu.FIELD_PAID] == 0 and env.deals["D2"]["attributes"]["customs"][pu.FIELD_PAID] == 0
+
+
+# ───────────── проверки сервера перед разноской (09.12.2026) ─────────────
+
+def _views(env, **kw):
+    base = {"number": 101, "total": 10000.0, "left": 10000.0, "stage": "Работаем", "client_id": "", "client": ""}
+    return lambda cl, conn, ids, **k: {i: {**base, "id": i, **kw} for i in ids}
+
+
+def test_overpay_needs_confirmation_and_then_goes_through(env, monkeypatch):
+    env.add_payment("1", 100000)
+    monkeypatch.setattr(pu, "deal_info", _views(env))
+    with pytest.raises(pu._NeedConfirm, match="больше остатка"):
+        alloc(env, "1", [part("D1", 100000)])
+    assert env.payments["1"]["rel"]["deal"] is None, "до подтверждения ничего не записано"
+    pu._allocate(env.settings, "1", {"user": "Б", "parts": [part("D1", 100000)], "confirmed": True})
+    assert env.payments["1"]["rel"]["deal"] == "D1"
+
+
+def test_payment_within_deal_balance_needs_no_confirmation(env, monkeypatch):
+    env.add_payment("1", 10000)
+    monkeypatch.setattr(pu, "deal_info", _views(env))
+    alloc(env, "1", [part("D1", 10000)])
+    assert env.payments["1"]["rel"]["deal"] == "D1"
+
+
+def test_other_company_is_flagged(env, monkeypatch):
+    env.add_payment("1", 5000)
+    env.companies["C1"] = {"inn": "7800000001"}
+    _db = pu._db(env.settings); _db.execute("INSERT INTO pay_cache (id, payer_inn) VALUES ('1', '7811111111')"); _db.commit()
+    monkeypatch.setattr(pu, "deal_info", _views(env, client_id="C1", client="Чужая"))
+    with pytest.raises(pu._NeedConfirm, match="другая компания"):
+        alloc(env, "1", [part("D1", 5000)])
+
+
+def test_same_company_inn_is_not_flagged(env, monkeypatch):
+    env.add_payment("1", 5000)
+    env.companies["C1"] = {"inn": "7811111111"}
+    _db = pu._db(env.settings); _db.execute("INSERT INTO pay_cache (id, payer_inn) VALUES ('1', '7811111111')"); _db.commit()
+    monkeypatch.setattr(pu, "deal_info", _views(env, client_id="C1"))
+    alloc(env, "1", [part("D1", 5000)])
+
+
+def test_closed_deal_stage_is_flagged(env, monkeypatch):
+    env.add_payment("1", 5000)
+    monkeypatch.setattr(pu, "deal_info", _views(env, stage="Период закрыт"))
+    with pytest.raises(pu._NeedConfirm, match="Период закрыт"):
+        alloc(env, "1", [part("D1", 5000)])
+
+
+def test_paid_invoice_is_flagged(env, monkeypatch):
+    env.add_payment("1", 5000)
+    env.add_invoice("I1", deal="D1")
+    env.invoices["I1"]["attributes"]["status"] = "paid"
+    monkeypatch.setattr(pu, "deal_info", _views(env))
+    with pytest.raises(pu._NeedConfirm, match="уже оплачен"):
+        alloc(env, "1", [part("D1", 5000, invoice="I1")])
+
+
+def test_undo_refused_if_original_was_edited_by_hand(env):
+    env.add_payment("1", 100000)
+    alloc(env, "1", [part("D1", 60000), part("D2", 40000)])
+    env.payments["1"]["attributes"]["amount"] = 55000
+    with pytest.raises(pu._UserError, match="Исходный платёж уже изменён"):
+        pu._undo(env.settings, "1", {})
+    assert len([p for p in env.payments.values() if p["attributes"]["status"] == "executed"]) == 2, "части не удалены"
