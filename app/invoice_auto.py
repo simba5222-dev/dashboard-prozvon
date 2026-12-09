@@ -156,10 +156,31 @@ def process(conn: sqlite3.Connection, client: Any, send: Callable[[str, Path, st
     return finish("problem" if problems else "shown", "; ".join(problems) or "ok", number, str(pdf))
 
 
+def unsent_notice(conn: sqlite3.Connection, iid: str, deal_id: str, user: str, result: dict) -> str | None:
+    """Текст для группы помощников, если менеджер счёт в MAX НЕ получил (автосчёт не собрался/не отправил). Привязка на странице «Счета»
+    менеджеру файл сама не шлёт: без этого сообщения помощник думает, что всё ушло (09.12.2026, счёт БСБП-000423)."""
+    st = result.get("status")
+    if st in ("sent", "dup"):
+        return None
+    inv = conn.execute("SELECT number FROM inv_cache WHERE id=?", (iid,)).fetchone()
+    number = (inv[0] if inv else None) or iid
+    try:
+        req = conn.execute("SELECT id, created_at FROM invoice_requests WHERE deal_id=? AND kind='invoice' AND status='sent' ORDER BY id DESC LIMIT 1", (str(deal_id),)).fetchone()
+    except sqlite3.OperationalError:
+        req = None
+    why = {"shown": "автоотправка менеджерам пока в режиме показа", "off": "автоотправка выключена"}.get(st) or (result.get("note") or "автосчёт не собрался")
+    text = f"⚠️ Счёт {number} привязан к сделке ({user}), но менеджеру в MAX он НЕ отправлен: {why}.\n"
+    if req:
+        text += f"Чтобы менеджер получил счёт, ответьте файлом счёта на сообщение запроса №{req[0]} по этой сделке ({str(req[1])[:16].replace('T', ' ')} UTC)."
+    else:
+        text += "Запроса счёта по этой сделке в группе не было — отправьте счёт менеджеру вручную."
+    return text
+
+
 def on_bound(settings: Any, iid: str, deal_id: Any, user: str) -> None:
     """Вызывается после привязки счёта к сделке (страница платежей). Работает в фоне и никогда не мешает ответу помощнику."""
     mode = getattr(settings, "invoice_auto", "off")
-    if mode not in ("show", "live") or not deal_id:
+    if not deal_id:
         return
     threading.Thread(target=_run, args=(settings, iid, str(deal_id), user, mode), daemon=True, name="invoice-auto").start()
 
@@ -169,17 +190,24 @@ def _run(settings: Any, iid: str, deal_id: str, user: str, mode: str) -> None:
         from app.invoice_max import Max, manager_for_user, max_id_of
         from app.payments_ui import _client, _db
         conn = _db(settings)
-        mx = Max(settings.max_token, settings.max_api)
+        if mode in ("show", "live"):
+            mx = Max(settings.max_token, settings.max_api)
 
-        def send(owner: str, pdf: Path, text: str) -> None:
-            token = mx.upload_file(pdf.name, pdf.read_bytes())
-            mx.send_file(token, user_id=int(owner), text=text)
+            def send(owner: str, pdf: Path, text: str) -> None:
+                token = mx.upload_file(pdf.name, pdf.read_bytes())
+                mx.send_file(token, user_id=int(owner), text=text)
 
-        def has_max(uid: str, fio: str) -> int | None:
-            m = manager_for_user(conn, uid, fio)
-            return max_id_of(conn, m[0]) if m else None
+            def has_max(uid: str, fio: str) -> int | None:
+                m = manager_for_user(conn, uid, fio)
+                return max_id_of(conn, m[0]) if m else None
 
-        r = process(conn, _client(settings), send, iid, deal_id, user, mode, settings.period_notify_user, has_max)
-        logger.info("автосчёт по счёту %s, сделка %s: %s (%s)", iid, deal_id, r.get("status"), r.get("note"))
+            r = process(conn, _client(settings), send, iid, deal_id, user, mode, settings.period_notify_user, has_max)
+            logger.info("автосчёт по счёту %s, сделка %s: %s (%s)", iid, deal_id, r.get("status"), r.get("note"))
+        else:
+            r = {"status": "off"}
+        text = unsent_notice(conn, iid, deal_id, user, r)
+        if text and getattr(settings, "invoice_chat_id", "") and getattr(settings, "max_token", ""):
+            from app.invoice_request import send_max
+            send_max(settings.max_token, settings.max_api, settings.invoice_chat_id, text)
     except Exception:  # noqa: BLE001 — помощнику это не должно мешать
         logger.exception("автосчёт по счёту %s, сделка %s", iid, deal_id)

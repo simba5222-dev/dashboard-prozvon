@@ -909,10 +909,44 @@ async def api_inv_set_deal(request: Request, iid: str):
     return await _run(request, lambda: _inv_set_deal(request.app.state.settings, iid, body))
 
 
+def _inv_bind_warnings(cl, conn, iid: str, deal_id: str) -> list[str]:
+    """Перед привязкой счёта к сделке: сумма не как в запросе счёта по этой сделке, ИНН плательщика не тот, что у компании сделки.
+    Только чтение; не смогли прочитать — молчим."""
+    out: list[str] = []
+    inv = _one(conn, "SELECT number, amount, payer_inn FROM inv_cache WHERE id=?", (iid,))
+    if not inv:
+        return out
+    try:
+        req = _one(conn, "SELECT id, total, created_at FROM invoice_requests WHERE deal_id=? AND kind='invoice' AND status='sent' ORDER BY id DESC LIMIT 1", (str(deal_id),))
+    except Exception:   # noqa: BLE001 — на этом экземпляре таблицы запросов может не быть
+        req = None
+    if req and req["total"] not in (None, ""):
+        try:
+            if abs(float(req["total"]) - float(inv["amount"] or 0)) > 0.5:
+                out.append(f"в запросе счёта №{req['id']} по этой сделке сумма {float(req['total']):,.2f} ₽, а в счёте {inv['number']} — {float(inv['amount'] or 0):,.2f} ₽".replace(",", " "))
+        except (TypeError, ValueError):
+            pass
+    try:
+        d = cl.get(f"deals/{deal_id}", include="company")
+        rel = ((d["data"].get("relationships") or {}).get("company") or {}).get("data") or {}
+        comp = next((i for i in d.get("included") or [] if i["type"] == "companies" and str(i["id"]) == str(rel.get("id"))), None)
+        dinn = re.sub(r"\D", "", str(((comp or {}).get("attributes") or {}).get("inn") or ""))
+        pinn = re.sub(r"\D", "", str(inv["payer_inn"] or ""))
+        if dinn and pinn and dinn != pinn:
+            out.append(f"плательщик в счёте (ИНН {pinn}) не совпадает с компанией сделки (ИНН {dinn}) — возможно, не та сделка")
+    except Exception:   # noqa: BLE001
+        logger.exception("проверка привязки счёта %s", iid)
+    return out
+
+
 def _inv_set_deal(settings: Settings, iid: str, body: dict) -> dict:
     conn = _db(settings)
     cl = _Timed(_client(settings), f"счёт {iid}")
     deal_id = body.get("deal_id")
+    if deal_id and not body.get("confirmed"):
+        warns = _inv_bind_warnings(cl, conn, iid, str(deal_id))
+        if warns:
+            raise _NeedConfirm(warns)
     user = str(body.get("user") or "").strip()[:60] or "не указано"
     cur = cl.get(f"invoices/{iid}", include="deal")["data"]
     old = ((cur["relationships"].get("deal") or {}).get("data") or {}).get("id")

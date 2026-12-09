@@ -54,7 +54,7 @@ def main() -> int:
     new = cb.select_top(free, quota, 2, cb.make_validator() if a.validate else None) if need else []
     out = keep + new
     day = date.fromisoformat(a.date) if a.date else date.today() + timedelta(days=1)
-    shutil.copy(OUT / "top.json", OUT / "top_prev.json")
+    shutil.copyfile(OUT / "top.json", OUT / "top_prev.json")   # copyfile, не copy: copy меняет права, а файл мог создать другой пользователь (09.12 это уронило план Кудрина)
     (OUT / "top.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
     (OUT / f"top_{day:%Y%m%d}.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
     print(f"новых из пула: {len(new)}; всего в плане на {day:%d.%m}: {len(out)}; пересечений с Ткачевиным: "

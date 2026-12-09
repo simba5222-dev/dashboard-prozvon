@@ -490,3 +490,38 @@ def test_undo_refused_if_original_was_edited_by_hand(env):
     with pytest.raises(pu._UserError, match="Исходный платёж уже изменён"):
         pu._undo(env.settings, "1", {})
     assert len([p for p in env.payments.values() if p["attributes"]["status"] == "executed"]) == 2, "части не удалены"
+
+
+# ───────────── привязка счёта к сделке: предупреждения (09.12.2026) ─────────────
+
+def _inv_env(env):
+    import sqlite3
+    db = pu._db(env.settings)
+    db.execute("CREATE TABLE IF NOT EXISTS invoice_requests (id INTEGER PRIMARY KEY, deal_id TEXT, created_at TEXT, status TEXT, kind TEXT, total TEXT)")
+    db.execute("INSERT INTO invoice_requests VALUES (47, 'D1', '2026-12-09T09:37:02', 'sent', 'invoice', '48000.0')")
+    db.execute("INSERT OR REPLACE INTO inv_cache (id, number, amount, payer_inn) VALUES ('I1', 'БСБП-000423', 52000, '290219349564')")
+    db.commit()
+    env.add_invoice("I1")
+    return db
+
+
+def test_invoice_bind_warns_if_amount_differs_from_request(env):
+    _inv_env(env)
+    with pytest.raises(pu._NeedConfirm, match="сумма 48 000"):
+        pu._inv_set_deal(env.settings, "I1", {"deal_id": "D1", "user": "А"})
+    assert env.invoices["I1"]["deal"] is None, "до подтверждения ничего не записано"
+
+
+def test_invoice_bind_confirmed_goes_through(env, monkeypatch):
+    _inv_env(env)
+    monkeypatch.setattr("app.invoice_auto.on_bound", lambda *a, **k: None)
+    pu._inv_set_deal(env.settings, "I1", {"deal_id": "D1", "user": "А", "confirmed": True})
+    assert env.invoices["I1"]["deal"] == "D1"
+
+
+def test_invoice_bind_without_request_has_no_warning(env, monkeypatch):
+    db = _inv_env(env)
+    db.execute("DELETE FROM invoice_requests"); db.commit()
+    monkeypatch.setattr("app.invoice_auto.on_bound", lambda *a, **k: None)
+    pu._inv_set_deal(env.settings, "I1", {"deal_id": "D1", "user": "А"})
+    assert env.invoices["I1"]["deal"] == "D1"

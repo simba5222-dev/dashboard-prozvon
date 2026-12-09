@@ -79,13 +79,13 @@ def main() -> int:
             continue
         try:
             if top_f.exists() and not (d / f"top_{ds}.json").exists():
-                shutil.copy(top_f, d / f"top_prev_{since.replace('-', '')}.json")   # вчерашний список — в историю (по нему исключаются повторы)
+                shutil.copyfile(top_f, d / f"top_prev_{since.replace('-', '')}.json")   # вчерашний список — в историю (по нему исключаются повторы)
             nxt = ["scripts/" + m["next"], "--since", since, "--size", str(SIZE), "--validate"]
             if m["who"] == "Кудрин":
                 nxt += ["--date", day.isoformat()]
             print(run(nxt))
             if m["who"] == "Ткачевин":
-                shutil.copy(top_f, d / f"top_{ds}.json")
+                shutil.copyfile(top_f, d / f"top_{ds}.json")
             sheets = ["scripts/call_plan_sheets.py", "--manager", "--name", m["name"]]
             if m["who"] == "Кудрин":
                 sheets += ["--top", str(top_f), "--out", str(d / "sheets_mgr.json")]

@@ -102,3 +102,22 @@ def test_live_problem_goes_only_to_owner(conn):
     assert r["status"] == "problem" and [s[0] for s in sent] == ["15348652"] and "НЕ отправлен" in sent[0][2]
     r, sent = run(conn, has_max=False, iid="1", mode="live")   # повтор того же счёта не шлём
     assert r["status"] == "dup"
+
+
+def test_unsent_notice_tells_helpers_when_manager_did_not_get_invoice(conn):
+    conn.execute("CREATE TABLE invoice_requests (id INTEGER PRIMARY KEY, deal_id TEXT, created_at TEXT, status TEXT, kind TEXT)")
+    conn.execute("INSERT INTO invoice_requests VALUES (47, '77', '2026-12-09T09:37:02', 'sent', 'invoice')")
+    r, _ = run(conn)                                    # режим показа: менеджеру не уходит
+    txt = ia.unsent_notice(conn, "1", "77", "Александр", r)
+    assert "НЕ отправлен" in txt and "запроса №47" in txt and "АВБП-000416" in txt
+
+
+def test_unsent_notice_without_request_says_send_manually(conn):
+    conn.execute("CREATE TABLE invoice_requests (id INTEGER PRIMARY KEY, deal_id TEXT, created_at TEXT, status TEXT, kind TEXT)")
+    txt = ia.unsent_notice(conn, "1", "77", "Александр", {"status": "skipped", "note": "PDF не собран: нет адреса покупателя"})
+    assert "нет адреса покупателя" in txt and "вручную" in txt
+
+
+def test_no_notice_when_sent_or_repeat(conn):
+    assert ia.unsent_notice(conn, "1", "77", "А", {"status": "sent"}) is None
+    assert ia.unsent_notice(conn, "1", "77", "А", {"status": "dup"}) is None
