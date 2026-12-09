@@ -658,6 +658,13 @@ async def kpi_page(request: Request, vats_login: str, since: str = "", until: st
     if since > until:
         since, until = until, since
     who = next((m for m in managers(conn) if m["vats_login"] == vats_login), None)
+    if who and who["dept"] == "поиск":
+        from app import kpi_search
+        ctx = _base_context(request)
+        ctx.update({"since": since, "until": until, "quick": q, "manager": who, "vats_login": vats_login,
+                    "threshold": settings.talk_threshold_sec,
+                    "k": kpi_search.build(conn, vats_login, since, until, settings.talk_threshold_sec)})
+        return TEMPLATES.TemplateResponse("kpi_search.html", ctx)
     if not who or who["dept"] not in KPI_DEPTS:
         return HTMLResponse("Для этого менеджера показатели пока не настроены.", status_code=404)
     ctx = _base_context(request)
@@ -665,6 +672,23 @@ async def kpi_page(request: Request, vats_login: str, since: str = "", until: st
                 "threshold": settings.talk_threshold_sec,
                 "k": kpi.build(conn, vats_login, since, until, settings.talk_threshold_sec)})
     return TEMPLATES.TemplateResponse("kpi.html", ctx)
+
+
+@app.get("/kpi-search/calls", response_class=HTMLResponse)
+async def kpi_search_calls(request: Request, metric: str, login: str, since: str, until: str) -> Any:
+    """Звонки за цифрой на странице показателей поиска техники."""
+    from app import kpi_search
+    settings: Settings = request.app.state.settings
+    conn = request.app.state.db
+    if metric not in kpi_search.METRICS:
+        return HTMLResponse("Неизвестный показатель.", status_code=404)
+    since, until = as_date(since), as_date(until)
+    who = next((m["display_name"] for m in managers(conn, dept="поиск") if m["vats_login"] == login), login)
+    rows = kpi_search.select(conn, login, since, until, metric, settings.talk_threshold_sec)
+    ctx = _base_context(request)
+    ctx.update({"rows": rows, "title": kpi_search.METRICS[metric], "who": who, "since": since, "until": until,
+                "back": request.headers.get("referer") or f"{ctx.get('base','')}/kpi/{login}"})
+    return TEMPLATES.TemplateResponse("kpi_search_calls.html", ctx)
 
 
 @app.get("/analytics", response_class=HTMLResponse)

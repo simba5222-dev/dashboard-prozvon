@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}{{ manager.display_name or vats_login }} — показатели поиска{% endblock %}
+{% block extra_style %}
+<style>
+.period{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;background:var(--surface);border:1px solid var(--line);border-radius:3px;padding:11px 15px;margin-bottom:18px;font-size:13px}
+.period input[type=date]{font:inherit;background:var(--surface-2);border:1px solid var(--line-2);border-radius:2px;padding:3px 6px}
+.period button{font:inherit;cursor:pointer;color:var(--surface);background:var(--accent);border:1px solid var(--accent);border-radius:2px;padding:4px 14px}
+.period .quick{margin-left:auto}.period .quick a{margin-left:10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin-bottom:14px}
+.grid .t{border:1px solid var(--line);border-radius:3px;padding:10px 12px;background:var(--surface)}
+.grid .t b{display:block;font-size:24px;font-variant-numeric:tabular-nums}.grid .t span{font-size:12px;color:var(--ink-3)}
+.note{font-size:12.5px;color:var(--ink-3);margin:6px 0 0}
+</style>
+{% endblock %}
+{% block content %}
+{% macro lk(m, text) %}<a href="{{ base }}/kpi-search/calls?metric={{ m }}&amp;login={{ vats_login }}&amp;since={{ since }}&amp;until={{ until }}">{{ text }}</a>{% endmacro %}
+{% macro pct(a, b) %}{% if b %}{{ (100*a/b)|round|int }}%{% else %}—{% endif %}{% endmacro %}
+<form class="period" method="get" action="{{ base }}/kpi/{{ vats_login }}">
+  <label>с <input type="date" name="since" value="{{ since }}"></label>
+  <label>по <input type="date" name="until" value="{{ until }}"></label>
+  <button type="submit">Показать</button>
+  <span class="quick">быстро:
+    {% for q in quick %}<a href="{{ base }}/kpi/{{ vats_login }}?since={{ q.since }}&amp;until={{ q.until }}">{{ q.name }}</a>{% endfor %}
+  </span>
+</form>
+<div class="card"><div class="card-head"><h2>{{ manager.display_name or vats_login }}</h2>
+<span class="sub">{{ since }}…{{ until }} · база поставщиков техники</span></div>
+<div class="card-body">
+
+<h3>1. Работа</h3>
+<div class="grid">
+  <div class="t"><b>{{ k.base.out }}</b><span>исходящих ({{ k.base.per_day }} в рабочий день)</span></div>
+  <div class="t"><b>{{ lk("s_talk", k.base.talk) }}</b><span>разговоров от {{ threshold }} с ({{ k.base.talk_pct if k.base.talk_pct is not none else "—" }}% дозвона)</span></div>
+  <div class="t"><b>{{ k.contacts }}</b><span>разных контактов в разговорах</span></div>
+  <div class="t"><b>{{ k.base.minutes }}</b><span>минут в разговорах</span></div>
+</div>
+
+<h3>2. Как часто звонит одним и тем же контактам</h3>
+<div class="grid">
+  <div class="t"><b>{{ k.freq.one }}</b><span>контактов — один разговор</span></div>
+  <div class="t"><b>{{ k.freq.few }}</b><span>контактов — 2–3 разговора</span></div>
+  <div class="t"><b>{{ lk("s_repeat4", k.freq.many) }}</b><span>контактов — 4 разговора и больше (рекорд: {{ k.freq.max }})</span></div>
+</div>
+<p class="note">Если в базе уже есть вся информация о контакте, частые звонки ему означают лишний обзвон; если нет — разговор не довели до результата. Нажмите на число, чтобы увидеть, кому именно.</p>
+
+<h3>3. Первый разговор с контактом: презентация компании и «что ещё есть в парке»</h3>
+<div class="grid">
+  <div class="t"><b>{{ lk("s_first", k.first.first) }}</b><span>первых разговоров (контакт ранее не говорил с нами); разобрано моделью: {{ k.first.judged }}</span></div>
+  <div class="t"><b>{{ pct(k.first.presented, k.first.judged) }}</b><span>представил компанию ({{ k.first.presented }} из {{ k.first.judged }}); {{ lk("s_first_nopres", "кому не представил") }}</span></div>
+  <div class="t"><b>{{ pct(k.first.park, k.first.judged) }}</b><span>спросил, что ещё есть ({{ k.first.park }} из {{ k.first.judged }}); {{ lk("s_first_nopark", "кого не спросил") }}</span></div>
+</div>
+<p class="note">«Первый» считается по нашей базе звонков (с 10.08.2026): если контакт говорил с нами раньше этой даты, он здесь тоже окажется «первым». Оценивается только разговор, где модель нашла запрос на технику.</p>
+
+<h3>4. Транспорт в CRM</h3>
+<div class="grid">
+  <div class="t"><b>{{ k.added_total }}</b><span>новых карточек транспорта создал сам</span></div>
+  <div class="t"><b>{{ lk("s_missing", k.missing) }}</b><span>раз техника названа, а в CRM её нет (нет типа или нет карточек вообще)</span></div>
+  <div class="t"><b>{{ k.proposed }}</b><span>карточек, которые система предложила добавить (в CRM не записаны)</span></div>
+</div>
+{% if k.added_days %}<p class="note">Новые карточки по дням: {% for d in k.added_days %}{{ d.d[5:] }} — {{ d.n }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+
+<h3>5. Занята ли техника и дата освобождения</h3>
+<div class="grid">
+  <div class="t"><b>{{ k.busy.n }}</b><span>раз назвали технику занятой; {{ lk("s_busy", "показать") }}</span></div>
+  <div class="t"><b>{{ k.busy.asked }}</b><span>раз менеджер сам спросил, когда освободится ({{ pct(k.busy.asked, k.busy.n) }})</span></div>
+  <div class="t"><b>{{ lk("s_busy_nodate", k.busy.nodate) }}</b><span>раз дата освобождения не выяснена ({{ pct(k.busy.nodate, k.busy.n) }})</span></div>
+</div>
+<p class="note">Дата освобождения записывается в карточку транспорта в CRM (поле «Дата освобождения»); сейчас система только считает, сколько раз её не выяснили.</p>
+<p class="note">Двойники звонков (ВАТС и Synergy) считаются один раз. Оценки ставит модель по расшифровке: для сравнения периодов годятся, как точная истина — нет.</p>
+</div></div>
+{% endblock %}

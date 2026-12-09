@@ -32,7 +32,7 @@ table.m td,table.m th{padding:7px 8px}
 <th class="num">Разобрано</th><th class="num">С датой следующего</th><th class="num">«Договорились»</th><th class="num">Упущен шанс</th>
 {% if d.dept in kpi_depts %}<th class="num">Скрипт</th>{% endif %}<th class="num">Разговоры, неделя к неделе</th><th class="num">Дата шага, неделя к неделе</th></tr></thead><tbody>
 {% for p in t.people %}<tr>
-<td>{% if d.dept in kpi_depts %}<a href="{{ base }}/kpi/{{ p.login }}">{{ p.name }}</a>{% else %}{{ p.name }}{% endif %}</td>
+<td><a href="{{ base }}/kpi/{{ p.login }}">{{ p.name }}</a></td>
 <td class="num">{{ lk("out", p.t.out, p.login, since, until, d.dept) }}</td><td class="num">{{ lk("talk", p.t.talk, p.login, since, until, d.dept) }}</td><td class="num">{{ pc(p.t.talk_pct) }}</td><td class="num">{{ lk("rated", p.t.rated, p.login, since, until, d.dept) }}</td>
 <td class="num">{{ lk("next", pc(p.t.next_pct), p.login, since, until, d.dept) }}</td><td class="num">{{ lk("done", pc(p.t.done_pct), p.login, since, until, d.dept) }}</td><td class="num">{{ lk("lost", pc(p.t.lost_pct), p.login, since, until, d.dept) }}</td>
 {% if d.dept in kpi_depts %}<td class="num">{{ pc(p.script) }}</td>{% endif %}
