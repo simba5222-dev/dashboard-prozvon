@@ -1,3 +1,4 @@
+{% macro rub(v) %}{{ '{:,.0f}'.format(v).replace(',', ' ') if v else '—' }}{% endmacro %}
 {% set q = base ~ '/channels/detail?days=' ~ days %}
 <h2 style="margin:0 0 14px">{{ channel or 'Все каналы' }}</h2>
 {% if channel and items %}
@@ -6,15 +7,24 @@
     <span class="dim">объявление определено у {{ items|sum(attribute='2.calls') }} звонков канала — по звонкам Авито (телефон покупателя и время ±3 мин)</span></div>
   <div class="panel-body scroll">
     <table class="cmp">
-      <tr><th>Объявление</th>{% for k, l, h in stages %}<th class="num" title="{{ h }}">{{ l }}</th>{% endfor %}</tr>
+      <tr><th>Объявление</th>{% for k, l, h in stages %}<th class="num" title="{{ h }}">{{ l }}</th>{% endfor %}
+        <th class="num" title="Расходы на объявление в Авито с 1 ноября (размещение и продвижение)">Расход с 1.11, ₽</th>
+        <th class="num" title="Расход ÷ звонки объявления с 1 ноября">₽ за звонок</th>
+        <th class="num" title="Расход ÷ заявки с 1 ноября">₽ за заявку</th>
+        <th class="num" title="Расход ÷ выигранные заявки с 1 ноября">₽ за выигранную</th></tr>
       {% for iid, title, s in items %}
       <tr{% if iid == item %} style="background:var(--accent-soft)"{% endif %}>
         <td><a class="drill" href="{{ q }}&channel={{ channel|urlencode }}&item={{ iid }}"><b>{{ title or ('объявление ' ~ iid) }}</b></a><div class="dim">№{{ iid }}</div></td>
         {% for k, l, h in stages %}<td class="num">{% if s[k] %}<a class="drill" href="{{ q }}&channel={{ channel|urlencode }}&item={{ iid }}&stage={{ k }}">{{ s[k] }}</a>{% else %}<span class="dim">0</span>{% endif %}</td>{% endfor %}
+        {% set c = s.cost %}
+        <td class="num"><b>{{ rub(c.spend) if c else '—' }}</b></td>
+        <td class="num"><b>{{ rub(c.per_call) if c else '—' }}</b></td>
+        <td class="num"><b>{{ rub(c.per_order) if c else '—' }}</b></td>
+        <td class="num"><b>{{ rub(c.per_won) if c else '—' }}</b></td>
       </tr>
       {% endfor %}
     </table>
-    <p class="dim" style="margin-top:10px">Звонки канала, которым объявление не нашлось (нет совпадения со звонком Авито), в эту таблицу не входят — они есть в общей воронке выше.</p>
+    <p class="dim" style="margin-top:10px">Расход и стоимость считаются с 1 ноября (звонки и расходы за этот период полные); столбцы слева — за выбранный период. Звонки канала, которым объявление не нашлось (нет совпадения со звонком Авито), в эту таблицу не входят — они есть в общей воронке выше.</p>
   </div>
 </div>
 {% endif %}

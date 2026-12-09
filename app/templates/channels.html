@@ -13,6 +13,15 @@
   </span>
 </div>
 
+{% if avito %}
+{% macro rub0(v) %}{{ '{:,.0f}'.format(v).replace(',', ' ') if v else '—' }}{% endmacro %}
+<div class="kpis" style="margin-bottom:16px" title="Авито, с 1 ноября 2026: расходы на объявления и стоимость результата. Подробно по объявлениям — ниже и в окне канала «Авито СПБ»">
+  <div class="kpi"><div class="n">{{ rub0(avito.total.spend) }} ₽</div><div class="l">Авито: потрачено с 1 ноября</div></div>
+  <div class="kpi"><div class="n">{{ rub0(avito.per_call) }} ₽</div><div class="l">стоимость звонка</div></div>
+  <div class="kpi"><div class="n">{{ rub0(avito.per_order) }} ₽</div><div class="l">стоимость заявки</div></div>
+  <div class="kpi"><div class="n">{{ rub0(avito.per_won) }} ₽</div><div class="l">стоимость выигранной заявки</div></div>
+</div>
+{% endif %}
 <div class="panel">
   <div class="panel-head"><h2>Воронка по каналам</h2>
     <span class="dim">нажмите на число — увидите сами звонки, заявки и сделки</span></div>

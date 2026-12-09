@@ -1303,6 +1303,10 @@ def _channels_context(request: Request, channel: str, stage: str, days: int, ite
                  "idle": sum(1 for x in lines if x["spend"] > 0 and not x["calls"])}
     except (OSError, ValueError):
         pass
+    if avito:                                    # расход и стоимость — в таблицу объявлений (окно канала)
+        cost_map = {r["item_id"]: r for r in avito["rows"]}
+        for _iid, _title, _s in items:
+            _s["cost"] = cost_map.get(_iid)
     ctx.update(avito=avito, stages=[(k, l, h) for k, l, h, _ in CHANNEL_STAGES], stats=order, total=total, channel=channel, stage=stage,
                days=days, detail=detail, stamp=stamp, n=len(rows), items=items, item=item,
                item_matched=sum(1 for r in rows if r.get('item_id')),
