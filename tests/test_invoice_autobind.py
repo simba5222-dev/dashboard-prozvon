@@ -95,7 +95,12 @@ def test_old_request_and_invoice_before_request_are_ignored(tmp_path):
     assert ab.plan(c, NOW) == []
 
 
-def test_invoice_issued_before_request_is_not_taken(tmp_path):
+def test_invoice_issued_before_request_binds_if_everything_matches(tmp_path):
     c = make(tmp_path)
-    c.execute("UPDATE inv_cache SET issued='2026-12-05'"); c.commit()
-    assert ab.plan(c, NOW) == []
+    c.execute("UPDATE inv_cache SET issued='2026-12-07'"); c.commit()       # счёт выставлен до запроса: адрес и дата работ всё равно сошлись
+    assert ab.plan(c, NOW)[0]["kind"] == "bind"
+
+
+def test_empty_address_line_does_not_swallow_next_line():
+    t = "🧾 Запрос\nКлиент: АО ИНН : 7729702280\nАдрес объекта:\nЦ наша: 3250.0\nМенеджер(ы): Иван"
+    assert ab.parse_request(t)["address"] == ""

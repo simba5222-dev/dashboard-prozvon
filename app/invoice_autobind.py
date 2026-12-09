@@ -79,7 +79,7 @@ def check_dates(start: date | None, invoice_text: str) -> str | None:
 
 def parse_request(text: str) -> dict[str, Any]:
     inn = re.search(r"ИНН\s*:?\s*(\d{10,12})", text or "")
-    addr = re.search(r"Адрес объекта:\s*(.+)", text or "")
+    addr = re.search(r"Адрес объекта:[ \t]*(.+)", text or "")
     st = re.search(r"Начало работ:\s*(\d{1,2}\.\d{1,2}\.\d{4})", text or "")
     number = re.search(r"по сделке №\s*(\d+)", text or "")
     return {"inn": inn.group(1) if inn else "", "address": addr.group(1).strip() if addr else "",
@@ -120,8 +120,7 @@ def plan(conn: sqlite3.Connection, now: datetime | None = None) -> list[dict[str
         if conn.execute("SELECT 1 FROM inv_cache WHERE deal_id = ? AND abs(amount - ?) < ? AND status != 'paid'", (deal_id, total, SUM_EPS)).fetchone():
             continue                                   # счёт на эту сумму по сделке уже привязан
         for i in invs:
-            if re.sub(r"\D", "", str(i["payer_inn"] or "")) == info["inn"] and abs(float(i["amount"] or 0) - total) < SUM_EPS \
-                    and (i["issued"] or "") >= r["created_at"][:10]:
+            if re.sub(r"\D", "", str(i["payer_inn"] or "")) == info["inn"] and abs(float(i["amount"] or 0) - total) < SUM_EPS:
                 cand.setdefault(i["id"], []).append((r, i))
                 by_req.setdefault(deal_id, []).append(i)
     out: list[dict[str, Any]] = []
