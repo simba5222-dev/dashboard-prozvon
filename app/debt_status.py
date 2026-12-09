@@ -1,8 +1,11 @@
 """Контроль «Остаток руб З» → статус сделки (алгоритм владельца 09.12.2026).
 
-  статус «Оплачено» и остаток < 0            → «ДОЛГ !!!» (4173)
-  статус «ДОЛГ !!!» и остаток ≥ 0 («Сумма З» > 0, «Сумма платежей» заполнена) → «Оплачено» (4130)
-«Счет выставлен» (ждём оплату) и пустой статус не трогаем: отрицательный остаток там просто «платежа ещё нет».
+  «Остаток руб З» < 0 при любом статусе, кроме «ДОЛГ !!!» → «ДОЛГ !!!» (4173), даже если оплаты не было;
+  статус «ДОЛГ !!!» и остаток ≥ 0 («Сумма З» > 0, «Сумма платежей» заполнена) → «Оплачено» (4130).
+Цепочка статусов: «Счет выставлен» (запрос счёта; наработки ещё нет, остаток 0) → «Оплачено» (платёж разнесён) →
+«ДОЛГ !!!» (наработка пошла, остаток отрицательный). Уточнение владельца 10.12.2026: долг ставится и без оплаты.
+У сделки без платежей «Сумма платежей» должна быть 0, а не пустой: пустая даёт в CRM остаток +Сумма З (дефект формулы),
+долг тогда не ставится. Поэтому prepare() сам пишет 0 в пустое поле сделки без платежей.
 Архивные сделки из 1С («1С … стр.») не трогаем — платежи по ним в Synergy не привязаны.
 
 Когда проверяем: (1) сразу после правки сделки (вебхук «сделка изменена» → schedule(): менеджер проставил наработку →
@@ -48,9 +51,7 @@ def decide(deal: dict) -> str | None:
     if bal is None or ARCHIVE.match(a.get("name") or ""):
         return None
     cur = rel_id(deal, "status")
-    # Алгоритм владельца (09.12.2026): счёт выставлен → платёж разнесён: «Оплачено» → остаток стал отрицательным: «ДОЛГ !!!».
-    # Поэтому в ДОЛГ переводим только из «Оплачено»; «Счет выставлен» (ждём оплату) и пустой статус не трогаем.
-    if bal < -EPS and cur == STATUS_PAID:
+    if bal < -EPS and cur != STATUS_DEBT:
         return STATUS_DEBT
     # обратно в «Оплачено» — только при заполненной «Сумме платежей»: пустое поле даёт остаток +Сумма З (дефект формулы CRM)
     if bal >= -EPS and cur == STATUS_DEBT and total and total > 0 and cu.get(PAID) not in (None, ""):
@@ -63,8 +64,24 @@ def log(rec: dict) -> None:
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
+def prepare(cl: Any, deal: dict) -> dict:
+    """Сделка с «Суммой З» > 0, пустой «Суммой платежей» и без платежей → пишем 0 и перечитываем (формула CRM пересчитается)."""
+    a = deal["attributes"]
+    cu = a.get("customs") or {}
+    total = _num(cu.get(SUM))
+    if not total or cu.get(PAID) not in (None, "") or ARCHIVE.match(a.get("name") or ""):
+        return deal
+    if cl.get(f"deals/{deal['id']}/invoice-payments", per_page=1).get("data"):
+        return deal   # платежи есть — сумму посчитает sync_deal_payments, нулём не затираем
+    cl.patch(f"deals/{deal['id']}", {"data": {"type": "deals", "id": str(deal["id"]), "attributes": {"customs": {PAID: 0}}}})
+    log({"ts": datetime.now().isoformat(timespec="seconds"), "deal": deal["id"], "number": a.get("number"), "zero_paid": True})
+    time.sleep(1.5)
+    return cl.get(f"deals/{deal['id']}", include="status")["data"]
+
+
 def apply_one(cl: Any, deal: dict) -> str | None:
     """Решить и записать для одной прочитанной сделки (include=status). Возвращает новый статус или None."""
+    deal = prepare(cl, deal)
     want = decide(deal)
     if not want:
         return None
