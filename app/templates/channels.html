@@ -58,12 +58,31 @@
   </div>
 </div>
 
+{% if charts %}
+<div class="panel">
+  <div class="panel-head"><h2>Динамика и сравнение каналов</h2><span class="dim">наведите на точку или столбец — появится значение</span></div>
+  <div class="panel-body">
+    {% if charts.weekly %}<h3 style="margin:0 0 6px;font-size:14px">Звонки по неделям</h3>{{ charts.weekly|safe }}
+    <p class="dim" style="margin:4px 0 18px">Неделя с понедельника; пунктир и пустой кружок — текущая неделя, она ещё идёт. Показаны пять самых крупных каналов.</p>{% endif %}
+    {% if charts.funnel %}<h3 style="margin:0 0 6px;font-size:14px">Воронка по каналам: звонки → заявки → выигранные</h3>{{ charts.funnel|safe }}{% endif %}
+  </div>
+</div>
+{% endif %}
+
 {% if avito %}
 {% macro rub(v) %}{{ '{:,.0f}'.format(v).replace(',', ' ') if v else '—' }}{% endmacro %}
 <div class="panel">
   <div class="panel-head"><h2>Авито: расходы и стоимость результата</h2>
     <span class="dim">с 1 ноября 2026 (ноябрь и декабрь с начала месяца) — только за этот период данные по звонкам и расходам полные</span></div>
   <div class="panel-body scroll">
+    {% if charts.av_spend %}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:18px;margin-bottom:18px">
+      <div><h3 style="margin:0 0 4px;font-size:14px">Расходы Авито по месяцам, тыс. ₽</h3>{{ charts.av_spend|safe }}</div>
+      <div><h3 style="margin:0 0 4px;font-size:14px">Звонки Авито по месяцам</h3>{{ charts.av_calls|safe }}</div>
+      <div><h3 style="margin:0 0 4px;font-size:14px">Стоимость звонка по месяцам, ₽</h3>{{ charts.av_cpc|safe }}</div>
+    </div>
+    <p class="dim" style="margin:-8px 0 14px">Расходы профиля (все услуги) ÷ все звонки Авито за месяц. Декабрь неполный — и расходы, и звонки только с 1 по 9 число.</p>
+    {% endif %}
     <div class="kpis" style="margin-bottom:14px">
       <div class="kpi"><div class="n">{{ rub(avito.total.spend) }}</div><div class="l">₽ потрачено на объявления</div></div>
       <div class="kpi"><div class="n">{{ rub(avito.per_call) }}</div><div class="l">₽ за звонок</div></div>

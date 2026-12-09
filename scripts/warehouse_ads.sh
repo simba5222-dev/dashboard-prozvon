@@ -25,6 +25,7 @@ $SSH "$PGL" < scripts/warehouse_ads.sql
 $SSH "$PGR -c \"select coalesce(json_agg(t order by started_at desc),'[]') from mart.ad_call_funnel t\"" > $D/channels.tmp
 python3 -c "import json;json.load(open('$D/channels.tmp'))" && mv $D/channels.tmp $D/channels.json
 $SSH "$PGR -c \"select json_build_object('items',(select coalesce(json_agg(c order by spend desc),'[]') from mart.avito_item_cost c),
-  'account',(select coalesce(json_agg(a order by month,kind),'[]') from core.avito_account_spend a))\"" > $D/avito_cost.tmp
+  'account',(select coalesce(json_agg(a order by month,kind),'[]') from core.avito_account_spend a),
+  'calls_month',(select coalesce(json_agg(m order by month),'[]') from (select to_char(call_time at time zone 'Europe/Moscow','YYYY-MM') as month, count(*) as calls, count(*) filter (where talk_sec>0) as talked from core.avito_call group by 1) m))\"" > $D/avito_cost.tmp
 python3 -c "import json;json.load(open('$D/avito_cost.tmp'))" && mv $D/avito_cost.tmp $D/avito_cost.json
 echo "каналы обновлены"

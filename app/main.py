@@ -1307,7 +1307,40 @@ def _channels_context(request: Request, channel: str, stage: str, days: int, ite
         cost_map = {r["item_id"]: r for r in avito["rows"]}
         for _iid, _title, _s in items:
             _s["cost"] = cost_map.get(_iid)
-    ctx.update(avito=avito, stages=[(k, l, h) for k, l, h, _ in CHANNEL_STAGES], stats=order, total=total, channel=channel, stage=stage,
+    charts: dict[str, str] = {}
+    if rows:
+        from app import charts as ch
+        from collections import Counter
+        top = [name for name, _ in order[:5]]
+        days_all = sorted({(r["started_at"] or "")[:10] for r in rows if r["started_at"]})
+        d0 = date.fromisoformat(days_all[0])
+        wk0 = d0 - timedelta(days=d0.weekday())
+        nweeks = (date.fromisoformat(days_all[-1]) - wk0).days // 7 + 1
+        cnt: dict[str, list[float]] = {n: [0.0] * nweeks for n in top}
+        tot_w = [0.0] * nweeks
+        for r in rows:
+            w = (date.fromisoformat(r["started_at"][:10]) - wk0).days // 7
+            tot_w[w] += 1
+            if r["channel"] in cnt:
+                cnt[r["channel"]][w] += 1
+        labels = [(wk0 + timedelta(weeks=i)).strftime("%d.%m") for i in range(nweeks)]
+        charts["weekly"] = ch.multi_line([("Всего", tot_w)] + [(n, cnt[n]) for n in top], labels, "зв.")
+        charts["funnel"] = ch.hbars_grouped([(n, [s["calls"], s["order"], s["won"]]) for n, s in order],
+                                            ["Звонков", "Заявок", "Заявка выиграна"])
+    if avito_raw_ok := (avito is not None):
+        from app import charts as ch
+        acc: dict[str, float] = {}
+        for a in raw.get("account") or []:
+            acc[a["month"]] = acc.get(a["month"], 0.0) + float(a["value"] or 0)
+        cm = {c["month"]: c["calls"] for c in raw.get("calls_month") or []}
+        months = sorted(m for m in acc if m in cm)
+        mlab = lambda m: ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"][int(m[5:]) - 1]  # noqa: E731
+        if months:
+            charts["av_spend"] = ch.bars([(mlab(m), acc[m] / 1000) for m in months], "тыс. ₽", last_partial=True, width=420, height=210)
+            charts["av_calls"] = ch.bars([(mlab(m), cm[m]) for m in months], "зв.", color="#d9822b", last_partial=True, width=420, height=210)
+            charts["av_cpc"] = ch.multi_line([("₽ за звонок", [acc[m] / cm[m] if cm[m] else 0 for m in months])],
+                                             [mlab(m) for m in months], "₽", width=420, height=210)
+    ctx.update(charts=charts, avito=avito, stages=[(k, l, h) for k, l, h, _ in CHANNEL_STAGES], stats=order, total=total, channel=channel, stage=stage,
                days=days, detail=detail, stamp=stamp, n=len(rows), items=items, item=item,
                item_matched=sum(1 for r in rows if r.get('item_id')),
                stage_label=next((l for k, l, *_ in CHANNEL_STAGES if k == stage), "Звонков"),
