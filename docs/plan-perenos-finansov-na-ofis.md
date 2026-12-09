@@ -49,3 +49,8 @@
 - Вход: страница `/login` вместо `auth_basic` (nginx `auth_request` → приложение `/_auth/{realm}`); cookie `fin_session` 180 суток с продлением. Откат nginx: `finance.nginx.before-login.bak` в `~/finance`.
 - Выкладка на офис: ТОЛЬКО `scripts/deploy_office.sh` (01.12 `rsync --delete-excluded` стёр venv/data/secrets, восстановлено).
 - Осталось: доступ из дома владельца (VPN-профили или домашний IP), окно переключения (вебхуки CRM, запись и бот MAX на офисе), выключение финансов в Амстердаме.
+
+## 09.12.2026 — сторож и копия финансов на офисе (по итогам аудита денежной цепочки)
+- `scripts/office_local/finance_guard.py` (на офисе `~/finance/scripts/office_local/`, cron пользователя `user`): `backup` в 03:40 — копия `finance.db` в `~/backups/finance/` (sqlite backup API + проверка целостности, 14 дней); `check` каждые 15 мин — падения служб `finance-*` (журнал), «давно не срабатывал таймер», свежесть копии (26 ч), место на диске (<20 ГБ), `finance-web`. Тревога владельцу в личку MAX, по каждой проблеме раз в сутки. Состояние — `~/finance/data/guard_state.json`, журнал — `~/finance/logs/guard.log`.
+- Копия лежит на том же диске офиса; вынос на NAS/в Амстердам — отдельный шаг (ждёт решения: данные финансов за границу владелец не хочет).
+- В Амстердаме отключены (не удалены, включить: `systemctl enable --now`): `dashboard-{payments,invoices,deal-payments,period-close,balances,engagement,shadow-compare}.timer`. `dashboard-uat-1c` ещё работает (тянет 1С в ненужную копию) — отключить по слову.
