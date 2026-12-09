@@ -34,12 +34,26 @@ def main(out=sys.stdout):
         for o in f.get("orders") or []:
             order_rows.append((o["id"], f.get("contact_id"), ph, o.get("number"), o.get("created"), o.get("stage"), o.get("kind"),
                                o.get("source"), o.get("company_id"), ",".join(o.get("deal_ids") or [])))
+    av_calls = [(r[0], r[1], p10(r[2]), str(r[3] or ""), r[4] or 0) for r in db.execute(
+        "SELECT call_id, call_time, buyer_phone, item_id, talk_sec FROM avito_calls")]
+    titles = {}
+    for r in db.execute("SELECT item_id, item_title FROM avito_chats WHERE item_title <> ''"):
+        titles[str(r[0])] = r[1]
+    try:
+        for it in json.loads((ROOT / "data/avito/items.json").read_text(encoding="utf-8")):
+            if it.get("title"):
+                titles.setdefault(str(it.get("id")), it["title"])
+    except (OSError, ValueError):
+        pass
+    av_items = [(i, ti) for i, ti in titles.items()]
     out.write("SET client_encoding='UTF8';\n")
     for name, ddl, rows in [
         ("core.ad_call", """callid text PRIMARY KEY, started_at timestamptz, phone10 text, line10 text, channel text, grp text,
             manager text, duration_sec int, status text, contact_id text""", call_rows),
         ("core.ad_order", """order_id text PRIMARY KEY, contact_id text, phone10 text, number int, created_at timestamptz,
-            stage text, kind text, source text, company_id text, deal_ids text""", order_rows)]:
+            stage text, kind text, source text, company_id text, deal_ids text""", order_rows),
+        ("core.avito_call", "call_id text PRIMARY KEY, call_time timestamptz, buyer10 text, item_id text, talk_sec int", av_calls),
+        ("core.avito_item", "item_id text PRIMARY KEY, title text", av_items)]:
         out.write(f"DROP TABLE IF EXISTS {name} CASCADE;\nCREATE TABLE {name} ({ddl});\nCOPY {name} FROM STDIN WITH (FORMAT csv, NULL '');\n")
         buf = io.StringIO()
         w = csv.writer(buf, lineterminator="\n")

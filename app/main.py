@@ -1245,7 +1245,7 @@ def _channels_data() -> tuple[list[dict], str]:
 
 
 @app.get("/channels", response_class=HTMLResponse)
-async def channels_page(request: Request, channel: str = "", stage: str = "", days: int = 0) -> Any:
+async def channels_page(request: Request, channel: str = "", stage: str = "", days: int = 0, item: str = "") -> Any:
     """Каналы рекламы: воронка звонок → заявка → сделка → оплата, с раскрытием до списка звонков (09.12.2026).
 
     Данные — из склада (mart.ad_call_funnel), файл выгружает scripts/warehouse_ads.sh после каждой загрузки.
@@ -1268,13 +1268,25 @@ async def channels_page(request: Request, channel: str = "", stage: str = "", da
             s["sum_z"] += r["sum_z"] or 0
             s["delta"] += (r["sum_z"] or 0) - (r["sum_i"] or 0) if r["sum_z"] is not None else 0
     order = sorted(stats.items(), key=lambda kv: -kv[1]["calls"])
+    items: list[tuple[str, str, dict]] = []
+    if channel:                                   # разбивка канала по объявлениям (Авито), если они определены
+        by_item: dict[str, dict] = {}
+        for r in rows:
+            if r["channel"] != channel or not r.get("item_id"):
+                continue
+            s = by_item.setdefault(r["item_id"], {k: 0 for k, *_ in CHANNEL_STAGES} | {"title": r.get("item_title") or ""})
+            for key, _l, _h, fn in CHANNEL_STAGES:
+                if fn(r):
+                    s[key] += 1
+        items = sorted(((i, s["title"], s) for i, s in by_item.items()), key=lambda x: -x[2]["calls"])
     total = {k: sum(s[k] for _, s in order) for k in (*[k for k, *_ in CHANNEL_STAGES], "sum_z", "delta")}
     detail = []
     if channel or stage:
         fn = next((f for k, _l, _h, f in CHANNEL_STAGES if k == stage), CHANNEL_STAGES[0][3])
-        detail = [r for r in rows if (not channel or r["channel"] == channel) and fn(r)][:300]
+        detail = [r for r in rows if (not channel or r["channel"] == channel) and (not item or r.get("item_id") == item) and fn(r)][:300]
     ctx.update(stages=[(k, l, h) for k, l, h, _ in CHANNEL_STAGES], stats=order, total=total, channel=channel, stage=stage,
-               days=days, detail=detail, stamp=stamp, n=len(rows),
+               days=days, detail=detail, stamp=stamp, n=len(rows), items=items, item=item,
+               item_matched=sum(1 for r in rows if r.get('item_id')),
                stage_label=next((l for k, l, *_ in CHANNEL_STAGES if k == stage), "Звонков"),
                synergy="https://app.synergycrm.ru")
     return TEMPLATES.TemplateResponse("channels.html", ctx)
