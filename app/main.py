@@ -657,7 +657,7 @@ async def kpi_page(request: Request, vats_login: str, since: str = "", until: st
     since = as_date(since) or (until[:8] + "01")
     if since > until:
         since, until = until, since
-    who = next((m for m in managers(conn) if m["vats_login"] == vats_login), None)
+    who = conn.execute("SELECT * FROM managers WHERE vats_login=? AND active=1", (vats_login,)).fetchone()
     if who and who["dept"] == "поиск":
         from app import kpi_search
         ctx = _base_context(request)
