@@ -392,6 +392,8 @@ def call_detail(conn: sqlite3.Connection, uid: str) -> dict[str, Any] | None:
     if row is None:
         return None
     data = dict(row)
+    from app import kpi as _kpi
+    data["coach"] = _kpi.call_coach(conn, uid)
     data["analysis"] = _parsed_analysis(data.get("analysis_json"))
     data["missed"] = (data["analysis"] or {}).get("missed") or []
     data["tasks"] = [

@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Аналитика звонков{% endblock %}
+{% block extra_style %}
+<style>
+.period{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;background:var(--surface);border:1px solid var(--line);border-radius:3px;padding:11px 15px;margin-bottom:18px;font-size:13px}
+.period input[type=date]{font:inherit;background:var(--surface-2);border:1px solid var(--line-2);border-radius:2px;padding:3px 6px}
+.period button{font:inherit;cursor:pointer;color:var(--surface);background:var(--accent);border:1px solid var(--accent);border-radius:2px;padding:4px 14px}
+.period .quick{margin-left:auto}.period .quick a{margin-left:10px}
+.up{color:var(--ok)}.down{color:var(--stop)}
+table.m td,table.m th{padding:7px 8px}
+.note{font-size:12.5px;color:var(--ink-3);margin:6px 0 0}
+</style>
+{% endblock %}
+{% block content %}
+{% macro pc(v) %}{% if v is none %}—{% else %}{{ v }}%{% endif %}{% endmacro %}
+{% macro dl(v, suf) %}{% if v is none %}<span class="dim">—</span>{% elif v > 0 %}<span class="up">▲ {{ v }}{{ suf }}</span>{% elif v < 0 %}<span class="down">▼ {{ -v }}{{ suf }}</span>{% else %}<span class="dim">=</span>{% endif %}{% endmacro %}
+<form class="period" method="get" action="{{ base }}/analytics">
+  <label>с <input type="date" name="since" value="{{ since }}"></label>
+  <label>по <input type="date" name="until" value="{{ until }}"></label>
+  <button type="submit">Показать</button>
+  <span class="quick">быстро:
+    {% for q in quick %}<a href="{{ base }}/analytics?since={{ q.since }}&amp;until={{ q.until }}">{{ q.name }}</a>{% endfor %}
+  </span>
+</form>
+{% for d in depts %}
+{% set t = d.t %}
+<div class="card" style="margin-bottom:16px"><div class="card-head"><h2>{{ d.title }}</h2>
+<span class="sub">{{ since }}…{{ until }} · людей: {{ t.people|length }}</span></div>
+<div class="card-body">
+<table class="m"><thead><tr><th>Менеджер</th><th class="num">Исходящих</th><th class="num">Разговоров</th><th class="num">% дозвона</th>
+<th class="num">Разобрано</th><th class="num">С датой следующего</th><th class="num">«Договорились»</th><th class="num">Упущен шанс</th>
+{% if d.dept in kpi_depts %}<th class="num">Скрипт</th>{% endif %}<th class="num">Разговоры, неделя к неделе</th><th class="num">Дата шага, неделя к неделе</th></tr></thead><tbody>
+{% for p in t.people %}<tr>
+<td>{% if d.dept in kpi_depts %}<a href="{{ base }}/kpi/{{ p.login }}">{{ p.name }}</a>{% else %}{{ p.name }}{% endif %}</td>
+<td class="num">{{ p.t.out }}</td><td class="num">{{ p.t.talk }}</td><td class="num">{{ pc(p.t.talk_pct) }}</td><td class="num">{{ p.t.rated }}</td>
+<td class="num">{{ pc(p.t.next_pct) }}</td><td class="num">{{ pc(p.t.done_pct) }}</td><td class="num">{{ pc(p.t.lost_pct) }}</td>
+{% if d.dept in kpi_depts %}<td class="num">{{ pc(p.script) }}</td>{% endif %}
+<td class="num">{{ dl(p.d_talk, '') }}</td><td class="num">{{ dl(p.d_next, ' п.п.') }}</td></tr>{% endfor %}
+<tr style="font-weight:600"><td>Весь отдел</td><td class="num">{{ t.total.out }}</td><td class="num">{{ t.total.talk }}</td><td class="num">{{ pc(t.total.talk_pct) }}</td>
+<td class="num">{{ t.total.rated }}</td><td class="num">{{ pc(t.total.next_pct) }}</td><td></td><td class="num">{{ pc(t.total.lost_pct) }}</td>
+{% if d.dept in kpi_depts %}<td></td>{% endif %}<td></td><td></td></tr>
+</tbody></table>
+
+<h3 style="margin-top:18px">Рост по неделям — разговоры (понедельники недель)</h3>
+<table class="m"><thead><tr><th>Менеджер</th>{% for w in t.weeks %}<th class="num">{{ w[5:] }}</th>{% endfor %}</tr></thead><tbody>
+{% for p in t.people %}<tr><td>{{ p.name }}</td>{% for s in p.series %}<td class="num">{{ s.talk }}</td>{% endfor %}</tr>{% endfor %}
+</tbody></table>
+<h3 style="margin-top:18px">Рост по неделям — доля разговоров с датой следующего шага</h3>
+<table class="m"><thead><tr><th>Менеджер</th>{% for w in t.weeks %}<th class="num">{{ w[5:] }}</th>{% endfor %}</tr></thead><tbody>
+{% for p in t.people %}<tr><td>{{ p.name }}</td>{% for s in p.series %}<td class="num">{{ pc(s.next_pct) }}</td>{% endfor %}</tr>{% endfor %}
+</tbody></table>
+{% if d.dept in kpi_depts %}
+<h3 style="margin-top:18px">Рост по неделям — выполнение скрипта (среднее по пяти пунктам)</h3>
+<table class="m"><thead><tr><th>Менеджер</th>{% for w in t.weeks %}<th class="num">{{ w[5:] }}</th>{% endfor %}</tr></thead><tbody>
+{% for p in t.people %}<tr><td>{{ p.name }}</td>{% for s in p.series %}<td class="num">{{ pc(s.script_pct) }}</td>{% endfor %}</tr>{% endfor %}
+</tbody></table>
+{% endif %}
+<p class="note">Двойники звонков (ВАТС и Synergy) считаются один раз. Оценки ставит модель по расшифровке: для сравнения людей и недель годятся, как точная истина — нет. Неделя неполная, если она текущая. Новые менеджеры появляются здесь сами, как только заведены в списке менеджеров.</p>
+</div></div>
+{% endfor %}
+{% endblock %}

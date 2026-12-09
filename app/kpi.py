@@ -102,3 +102,63 @@ def build(conn: sqlite3.Connection, login: str, since: str, until: str, talk_sec
     script.append({"key": "card", "name": "Запись в карточке (потребность или объекты)", "n": t["cards"],
                    "pct": _pct(t["need"] + t["objects"], 2 * t["cards"])})
     return {"script": script, "total": t, "rows": rows, "outcomes": outcomes, "skills": skills}
+
+
+def _script_pct(b: dict):
+    vals = [s["pct"] for s in b["script"] if s["key"] != "card" and s["pct"] is not None]
+    return round(sum(vals) / len(vals)) if vals else None
+
+
+def week_starts(today: str, n: int) -> list[str]:
+    """Понедельники последних n недель, старые слева."""
+    from datetime import date, timedelta
+    d = date.fromisoformat(today)
+    mon = d - timedelta(days=d.weekday())
+    return [(mon - timedelta(weeks=i)).isoformat() for i in range(n - 1, -1, -1)]
+
+
+def team(conn: sqlite3.Connection, logins: list[tuple[str, str]], since: str, until: str, today: str,
+         talk_sec: int = 20, weeks: int = 8) -> dict:
+    """Сводка по отделу: итоги за период и понедельный ряд по каждому менеджеру.
+
+    Работает на любое число людей: каждый — свои запросы к одной базе, без списков в коде.
+    Рост = последняя неделя против предыдущей (по разговорам и по доле «договорились о шаге»).
+    """
+    from datetime import date, timedelta
+    ws = week_starts(today, weeks)
+    people = []
+    for login, name in logins:
+        tot = build(conn, login, since, until, talk_sec)
+        series = []
+        for w in ws:
+            e = min((date.fromisoformat(w) + timedelta(days=6)).isoformat(), today)
+            b = build(conn, login, w, e, talk_sec)
+            series.append({"week": w, "talk": b["total"]["talk"], "out": b["total"]["out"], "next_pct": b["total"]["next_pct"],
+                           "lost_pct": b["total"]["lost_pct"], "script_pct": _script_pct(b), "rated": b["total"]["rated"]})
+        last, prev = series[-1], series[-2] if len(series) > 1 else None
+        people.append({"login": login, "name": name, "t": tot["total"], "script": _script_pct(tot), "series": series,
+                       "d_talk": (last["talk"] - prev["talk"]) if prev else None,
+                       "d_next": (last["next_pct"] - prev["next_pct"]) if prev and None not in (last["next_pct"], prev["next_pct"]) else None})
+    tt = {k: sum(p["t"][k] for p in people) for k in ("out", "talk", "rated", "next", "lost", "need", "objects", "cards")}
+    tt["talk_pct"] = _pct(tt["talk"], tt["out"]); tt["next_pct"] = _pct(tt["next"], tt["rated"]); tt["lost_pct"] = _pct(tt["lost"], tt["rated"])
+    return {"people": people, "total": tt, "weeks": ws}
+
+
+def call_coach(conn: sqlite3.Connection, uid: str):
+    """Разбор звонка тренером; если разобран двойник (ВАТС↔Synergy) — берём его."""
+    ids = [uid]
+    me = conn.execute("select vats_login, direction, local_date, duration_sec, client_phone from calls where uid=?", (uid,)).fetchone()
+    if me:
+        for r in conn.execute(
+            "select uid from calls where vats_login=? and direction=? and local_date=? and duration_sec=? and uid<>? "
+            "and substr(replace(client_phone,'+',''),-10)=substr(replace(?,'+',''),-10)",
+                (me["vats_login"], me["direction"], me["local_date"], me["duration_sec"], uid, me["client_phone"])):
+            ids.append(r["uid"])
+    for i in ids:
+        r = conn.execute("select result_json from coach_calls where call_uid=?", (i,)).fetchone()
+        if r:
+            try:
+                return json.loads(r["result_json"])
+            except (TypeError, ValueError):
+                return None
+    return None

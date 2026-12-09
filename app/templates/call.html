@@ -110,6 +110,32 @@
 </div>
 {% endif %}
 
+{% if call.coach %}{% set co = call.coach %}
+<div class="card">
+  <div class="card-head"><h2>Оценка звонка</h2><span class="sub">разбор тренера по расшифровке</span></div>
+  <div class="card-body">
+    {% if co.relevant %}
+    <p><b>{{ co.outcome }}</b>{% if co.lost_chance %} · <span style="color:var(--stop)">упущен шанс</span>{% endif %}{% if co.next_date %} · следующий контакт {{ co.next_date }}{% endif %}</p>
+    <p>{{ co.summary }}</p>
+    {% if co.script %}
+    <table><tbody>
+    {% for k, n in [("past","Назвал конкретное прошлое клиента"),("object_month","Узнал объект и месяц старта"),("price","Назвал технику и цену"),("objection","Отработал возражение"),("next_day_time","Назвал день и время следующего шага")] %}
+    {% set v = co.script.get(k) %}
+    <tr><td>{{ n }}</td><td>{% if v is none %}<span class="dim">не требовалось</span>{% elif v == 2 %}✅ сделал{% elif v == 1 %}🟡 частично{% else %}❌ не сделал{% endif %}</td></tr>
+    {% endfor %}
+    </tbody></table>
+    {% if co.script_note %}<p class="dim">{{ co.script_note }}</p>{% endif %}
+    {% else %}<p class="dim">Пункты скрипта для этого звонка не считались (разбор сделан до их введения).</p>{% endif %}
+    {% for g in co.good %}<p>👍 {{ g.what }}<br><span class="dim">«{{ g.quote }}»</span></p>{% endfor %}
+    {% for b in co.bad %}<p>👎 {{ b.what }}<br><span class="dim">«{{ b.quote }}»</span><br>Лучше: {{ b.better }}</p>{% endfor %}
+    {% if co.attention %}<p><b>Руководителю:</b> {{ co.attention }}</p>{% endif %}
+    {% else %}<p class="dim">Разговор не по делу — не оценивался.</p>{% endif %}
+  </div>
+</div>
+{% elif call.direction == 'out' and (call.duration_sec or 0) >= 20 %}
+<div class="card"><div class="card-body"><p class="dim">Оценка этого звонка ещё не готова: разбор идёт в течение дня, итоговый — в 08:15 следующего утра.</p></div></div>
+{% endif %}
+
 <div class="card">
   <div class="card-head"><h2>Разбор разговора</h2>
     <span class="sub">по расшифровке записи</span></div>

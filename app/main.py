@@ -642,7 +642,7 @@ async def search_sales_page(request: Request, since: str = "", until: str = "") 
     return TEMPLATES.TemplateResponse("search_sales.html", ctx)
 
 
-KPI_LOGINS = ("ткачевин",)      # показатели тёплого прозвона; для остальных пока не считаем
+KPI_DEPTS = ("прозвон",)      # страница показателей: любой активный менеджер этих отделов
 
 
 @app.get("/kpi/{vats_login}", response_class=HTMLResponse)
@@ -658,13 +658,37 @@ async def kpi_page(request: Request, vats_login: str, since: str = "", until: st
     if since > until:
         since, until = until, since
     who = next((m for m in managers(conn) if m["vats_login"] == vats_login), None)
-    if vats_login not in KPI_LOGINS or not who:
+    if not who or who["dept"] not in KPI_DEPTS:
         return HTMLResponse("Для этого менеджера показатели пока не настроены.", status_code=404)
     ctx = _base_context(request)
     ctx.update({"since": since, "until": until, "quick": q, "manager": who, "vats_login": vats_login,
                 "threshold": settings.talk_threshold_sec,
                 "k": kpi.build(conn, vats_login, since, until, settings.talk_threshold_sec)})
     return TEMPLATES.TemplateResponse("kpi.html", ctx)
+
+
+@app.get("/analytics", response_class=HTMLResponse)
+async def analytics_page(request: Request, since: str = "", until: str = "") -> Any:
+    """Общая аналитика по звонкам: итоги отдела, по каждому менеджеру, рост по неделям.
+    Список людей берётся из базы (managers), поэтому новые менеджеры появляются сами."""
+    from datetime import date as _d
+    from app import kpi
+    settings: Settings = request.app.state.settings
+    conn = request.app.state.db
+    today = local_now(settings.timezone_offset_hours).strftime("%Y-%m-%d")
+    until = as_date(until) or today
+    since = as_date(since) or (_d.fromisoformat(until) - timedelta(days=29)).isoformat()
+    if since > until:
+        since, until = until, since
+    depts = []
+    for dept, title in (("прозвон", "Тёплый прозвон (старые клиенты)"), ("поиск", "Поиск техники")):
+        logins = [(m["vats_login"], m["display_name"]) for m in managers(conn, dept=dept)]
+        if logins:
+            depts.append({"title": title, "dept": dept, "t": kpi.team(conn, logins, since, until, today, settings.talk_threshold_sec)})
+    ctx = _base_context(request)
+    ctx.update({"since": since, "until": until, "quick": quick_periods(today), "depts": depts,
+                "kpi_depts": KPI_DEPTS, "threshold": settings.talk_threshold_sec})
+    return TEMPLATES.TemplateResponse("analytics.html", ctx)
 
 
 @app.get("/search/manager/{vats_login}", response_class=HTMLResponse)
