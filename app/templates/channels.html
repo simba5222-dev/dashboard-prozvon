@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Каналы рекламы — дашборд{% endblock %}
 {% block content %}
-{% set q = base ~ '/channels?days=' ~ days %}
+{% set q = base ~ '/channels/detail?days=' ~ days %}
 <div class="pagehead">
   <div class="t">
     <h1>Каналы рекламы</h1>
@@ -28,9 +28,9 @@
           <td class="num" style="font-size:11px">финансы сделок (1С УАТ-Тест)</td><td class="num" style="font-size:11px">Сумма З − Сумма И</td></tr>
       {% for name, s in stats %}
       <tr{% if name == channel %} style="background:var(--accent-soft)"{% endif %}>
-        <td><a href="{{ q }}&channel={{ name|urlencode }}#drill"><b>{{ name }}</b></a></td>
+        <td><a class="drill" href="{{ q }}&channel={{ name|urlencode }}"><b>{{ name }}</b></a></td>
         {% for k, l, h in stages %}
-        <td class="num">{% if s[k] %}<a href="{{ q }}&channel={{ name|urlencode }}&stage={{ k }}#detail">{{ s[k] }}</a>{% else %}<span class="dim">0</span>{% endif %}
+        <td class="num">{% if s[k] %}<a class="drill" href="{{ q }}&channel={{ name|urlencode }}&stage={{ k }}">{{ s[k] }}</a>{% else %}<span class="dim">0</span>{% endif %}
           {% if k != 'calls' and s['calls'] %}<div class="dim" style="font-size:11px">{{ (100 * s[k] / s['calls'])|round|int }}%</div>{% endif %}</td>
         {% endfor %}
         <td class="num">{{ '{:,.0f}'.format(s.sum_z).replace(',', ' ') if s.sum_z else '—' }}</td>
@@ -38,7 +38,7 @@
       </tr>
       {% endfor %}
       <tr style="font-weight:600"><td>Всего</td>
-        {% for k, l, h in stages %}<td class="num"><a href="{{ q }}&stage={{ k }}#detail">{{ total[k] }}</a></td>{% endfor %}
+        {% for k, l, h in stages %}<td class="num"><a class="drill" href="{{ q }}&stage={{ k }}">{{ total[k] }}</a></td>{% endfor %}
         <td class="num">{{ '{:,.0f}'.format(total.sum_z).replace(',', ' ') if total.sum_z else '—' }}</td>
         <td class="num">{{ '{:,.0f}'.format(total.delta).replace(',', ' ') if total.delta else '—' }}</td></tr>
     </table>
@@ -49,53 +49,6 @@
   </div>
 </div>
 
-<div id="drill"></div>
-{% if channel and items %}
-<div class="panel">
-  <div class="panel-head"><h2>{{ channel }}: по объявлениям</h2>
-    <span class="dim">объявление определено у {{ items|sum(attribute='2.calls') }} звонков канала — по звонкам Авито (телефон покупателя и время ±3 мин)</span></div>
-  <div class="panel-body scroll">
-    <table class="cmp">
-      <tr><th>Объявление</th>{% for k, l, h in stages %}<th class="num" title="{{ h }}">{{ l }}</th>{% endfor %}</tr>
-      {% for iid, title, s in items %}
-      <tr{% if iid == item %} style="background:var(--accent-soft)"{% endif %}>
-        <td><a href="{{ q }}&channel={{ channel|urlencode }}&item={{ iid }}#detail"><b>{{ title or ('объявление ' ~ iid) }}</b></a><div class="dim">№{{ iid }}</div></td>
-        {% for k, l, h in stages %}<td class="num">{% if s[k] %}<a href="{{ q }}&channel={{ channel|urlencode }}&item={{ iid }}&stage={{ k }}#detail">{{ s[k] }}</a>{% else %}<span class="dim">0</span>{% endif %}</td>{% endfor %}
-      </tr>
-      {% endfor %}
-    </table>
-    <p class="dim" style="margin-top:10px">Звонки канала, которым объявление не нашлось (нет совпадения со звонком Авито), в эту таблицу не входят — они есть в общей воронке выше.</p>
-  </div>
-</div>
-{% endif %}
-
-<div id="detail"></div>
-{% if channel or stage %}
-<div class="panel">
-  <div class="panel-head"><h2>{{ channel or 'Все каналы' }}{% if item %} · объявление №{{ item }}{% endif %} · {{ stage_label }}</h2>
-    <span class="dim">{{ detail|length }}{% if detail|length >= 300 %}+{% endif %} звонков</span></div>
-  <div class="panel-body scroll">
-    {% if not detail %}<div class="empty"><b>Здесь пусто</b>В выбранном периоде таких звонков нет.</div>{% else %}
-    <table class="cmp">
-      <tr><th>Когда</th><th>Канал</th><th>Объявление</th><th>Клиент</th><th class="num">Сек.</th><th>Заявка</th><th>Сделка</th><th>Оплата</th></tr>
-      {% for r in detail %}
-      <tr>
-        <td class="mono" style="white-space:nowrap">{{ (r.started_at or '')[:16]|replace('T', ' ') }}</td>
-        <td>{{ r.channel }}<div class="dim">{{ r.grp or '' }}</div></td>
-        <td>{{ r.item_title or '—' }}</td>
-        <td>{% if r.contact_id %}<a href="{{ synergy }}/contacts/{{ r.contact_id }}" target="_blank">+7{{ r.phone10 }}</a>{% else %}+7{{ r.phone10 }}<div class="dim">нет в CRM</div>{% endif %}</td>
-        <td class="num">{{ r.duration_sec }}</td>
-        <td>{% if r.order_id %}<a href="{{ synergy }}/orders/{{ r.order_id }}" target="_blank">№{{ r.order_number }}</a>
-            <div class="dim">{{ r.order_stage or '—' }}{% if r.order_source %} · {{ r.order_source }}{% endif %}</div>{% else %}<span class="dim">—</span>{% endif %}</td>
-        <td>{% if r.deal_id %}<a href="{{ synergy }}/deals/{{ r.deal_id }}" target="_blank">№{{ r.deal_number or r.deal_id }}</a>
-            <div class="dim">{{ r.deal_stage or '—' }}</div>{% else %}<span class="dim">—</span>{% endif %}</td>
-        <td>{% if r.paid %}<b>да</b>{% if r.sum_z %}<div class="dim">{{ '{:,.0f}'.format(r.sum_z).replace(',', ' ') }} ₽</div>{% endif %}{% else %}<span class="dim">—</span>{% endif %}</td>
-      </tr>
-      {% endfor %}
-    </table>{% endif %}
-  </div>
-</div>
-{% endif %}
 {% if avito %}
 {% macro rub(v) %}{{ '{:,.0f}'.format(v).replace(',', ' ') if v else '—' }}{% endmacro %}
 <div class="panel">
@@ -129,4 +82,35 @@
   </div>
 </div>
 {% endif %}
+
+<div id="cm" class="cm-back" hidden>
+  <div class="cm-box" role="dialog" aria-modal="true">
+    <button class="cm-x" type="button" aria-label="Закрыть">×</button>
+    <div id="cm-body" class="cm-body"></div>
+  </div>
+</div>
+<style>
+.cm-back{position:fixed;inset:0;background:rgba(15,32,40,.55);z-index:1000;display:flex;align-items:flex-start;justify-content:center;padding:4vh 16px;overflow:auto}
+.cm-back[hidden]{display:none}
+.cm-box{background:var(--surface,#fff);border-radius:12px;max-width:1180px;width:100%;position:relative;box-shadow:0 20px 60px rgba(0,0,0,.35);padding:22px 22px 8px}
+.cm-x{position:absolute;right:12px;top:8px;border:0;background:none;font-size:28px;line-height:1;cursor:pointer;color:var(--ink-3,#667)}
+.cm-body .panel{box-shadow:none;border:1px solid var(--line-2,#e3e8ea);margin-bottom:16px}
+.cm-load{padding:40px;text-align:center;color:var(--ink-3,#667)}
+</style>
+<script>
+(function(){
+  var back=document.getElementById('cm'), body=document.getElementById('cm-body');
+  function open(url){
+    back.hidden=false; document.body.style.overflow='hidden'; body.innerHTML='<div class="cm-load">Загрузка…</div>';
+    fetch(url,{credentials:'same-origin'}).then(function(r){return r.text()}).then(function(h){body.innerHTML=h; back.scrollTop=0})
+      .catch(function(){body.innerHTML='<div class="cm-load">Не удалось загрузить. Обновите страницу.</div>'});
+  }
+  function close(){back.hidden=true; document.body.style.overflow=''}
+  document.addEventListener('click',function(e){
+    var a=e.target.closest('a.drill'); if(a){e.preventDefault(); open(a.href); return}
+    if(e.target===back || e.target.closest('.cm-x')) close();
+  });
+  document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!back.hidden) close()});
+})();
+</script>
 {% endblock %}

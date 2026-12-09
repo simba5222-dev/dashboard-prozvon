@@ -1244,9 +1244,8 @@ def _channels_data() -> tuple[list[dict], str]:
     return rows, stamp
 
 
-@app.get("/channels", response_class=HTMLResponse)
-async def channels_page(request: Request, channel: str = "", stage: str = "", days: int = 0, item: str = "") -> Any:
-    """Каналы рекламы: воронка звонок → заявка → сделка → оплата, с раскрытием до списка звонков (09.12.2026).
+def _channels_context(request: Request, channel: str, stage: str, days: int, item: str) -> dict:
+    """Контекст страницы «Каналы» и окна с подробностями (09.12.2026).
 
     Данные — из склада (mart.ad_call_funnel), файл выгружает scripts/warehouse_ads.sh после каждой загрузки.
     """
@@ -1309,7 +1308,19 @@ async def channels_page(request: Request, channel: str = "", stage: str = "", da
                item_matched=sum(1 for r in rows if r.get('item_id')),
                stage_label=next((l for k, l, *_ in CHANNEL_STAGES if k == stage), "Звонков"),
                synergy="https://app.synergycrm.ru")
-    return TEMPLATES.TemplateResponse("channels.html", ctx)
+    return ctx
+
+
+@app.get("/channels", response_class=HTMLResponse)
+async def channels_page(request: Request, days: int = 0) -> Any:
+    """Каналы рекламы: воронка звонок → заявка → сделка → оплата; подробности открываются окном поверх страницы."""
+    return TEMPLATES.TemplateResponse("channels.html", _channels_context(request, "", "", days, ""))
+
+
+@app.get("/channels/detail", response_class=HTMLResponse)
+async def channels_detail(request: Request, channel: str = "", stage: str = "", days: int = 0, item: str = "") -> Any:
+    """Содержимое окна: разбивка канала по объявлениям и список звонков (фрагмент без шапки сайта)."""
+    return TEMPLATES.TemplateResponse("channels_detail.html", _channels_context(request, channel, stage, days, item))
 
 
 @app.get("/outbound", response_class=HTMLResponse)

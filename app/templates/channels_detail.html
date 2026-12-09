@@ -1,0 +1,47 @@
+{% set q = base ~ '/channels/detail?days=' ~ days %}
+<h2 style="margin:0 0 14px">{{ channel or 'Все каналы' }}</h2>
+{% if channel and items %}
+<div class="panel">
+  <div class="panel-head"><h2>{{ channel }}: по объявлениям</h2>
+    <span class="dim">объявление определено у {{ items|sum(attribute='2.calls') }} звонков канала — по звонкам Авито (телефон покупателя и время ±3 мин)</span></div>
+  <div class="panel-body scroll">
+    <table class="cmp">
+      <tr><th>Объявление</th>{% for k, l, h in stages %}<th class="num" title="{{ h }}">{{ l }}</th>{% endfor %}</tr>
+      {% for iid, title, s in items %}
+      <tr{% if iid == item %} style="background:var(--accent-soft)"{% endif %}>
+        <td><a class="drill" href="{{ q }}&channel={{ channel|urlencode }}&item={{ iid }}"><b>{{ title or ('объявление ' ~ iid) }}</b></a><div class="dim">№{{ iid }}</div></td>
+        {% for k, l, h in stages %}<td class="num">{% if s[k] %}<a class="drill" href="{{ q }}&channel={{ channel|urlencode }}&item={{ iid }}&stage={{ k }}">{{ s[k] }}</a>{% else %}<span class="dim">0</span>{% endif %}</td>{% endfor %}
+      </tr>
+      {% endfor %}
+    </table>
+    <p class="dim" style="margin-top:10px">Звонки канала, которым объявление не нашлось (нет совпадения со звонком Авито), в эту таблицу не входят — они есть в общей воронке выше.</p>
+  </div>
+</div>
+{% endif %}
+
+{% if channel or stage or item %}
+<div class="panel">
+  <div class="panel-head"><h2>{{ channel or 'Все каналы' }}{% if item %} · объявление №{{ item }}{% endif %} · {{ stage_label }}</h2>
+    <span class="dim">{{ detail|length }}{% if detail|length >= 300 %}+{% endif %} звонков</span></div>
+  <div class="panel-body scroll">
+    {% if not detail %}<div class="empty"><b>Здесь пусто</b>В выбранном периоде таких звонков нет.</div>{% else %}
+    <table class="cmp">
+      <tr><th>Когда</th><th>Канал</th><th>Объявление</th><th>Клиент</th><th class="num">Сек.</th><th>Заявка</th><th>Сделка</th><th>Оплата</th></tr>
+      {% for r in detail %}
+      <tr>
+        <td class="mono" style="white-space:nowrap">{{ (r.started_at or '')[:16]|replace('T', ' ') }}</td>
+        <td>{{ r.channel }}<div class="dim">{{ r.grp or '' }}</div></td>
+        <td>{{ r.item_title or '—' }}</td>
+        <td>{% if r.contact_id %}<a href="{{ synergy }}/contacts/{{ r.contact_id }}" target="_blank">+7{{ r.phone10 }}</a>{% else %}+7{{ r.phone10 }}<div class="dim">нет в CRM</div>{% endif %}</td>
+        <td class="num">{{ r.duration_sec }}</td>
+        <td>{% if r.order_id %}<a href="{{ synergy }}/orders/{{ r.order_id }}" target="_blank">№{{ r.order_number }}</a>
+            <div class="dim">{{ r.order_stage or '—' }}{% if r.order_source %} · {{ r.order_source }}{% endif %}</div>{% else %}<span class="dim">—</span>{% endif %}</td>
+        <td>{% if r.deal_id %}<a href="{{ synergy }}/deals/{{ r.deal_id }}" target="_blank">№{{ r.deal_number or r.deal_id }}</a>
+            <div class="dim">{{ r.deal_stage or '—' }}</div>{% else %}<span class="dim">—</span>{% endif %}</td>
+        <td>{% if r.paid %}<b>да</b>{% if r.sum_z %}<div class="dim">{{ '{:,.0f}'.format(r.sum_z).replace(',', ' ') }} ₽</div>{% endif %}{% else %}<span class="dim">—</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </table>{% endif %}
+  </div>
+</div>
+{% endif %}
