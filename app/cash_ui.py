@@ -301,7 +301,7 @@ def _at(received_at: str) -> str:
     return f"{t}:00.000+03:00" if len(t) == 16 else received_at
 
 
-def plan_payments(op: dict, deal: dict) -> dict:
+def plan_payments(op: dict, deal: dict, bank_id: str = "") -> dict:
     """Что создаём в Synergy для этой операции и что станет с «Суммой платежей» сделки. Чистая функция: ничего никуда не отправляет."""
     kind = op["op_type"]
     tag = {"Оплата": "", "Залог": "[ЗАЛОГ] ", "Дельта": "[ДЕЛЬТА] "}[kind]
@@ -310,6 +310,8 @@ def plan_payments(op: dict, deal: dict) -> dict:
         rel["payer"] = {"data": {"type": "companies", "id": deal["company_id"]}}
     if deal.get("org_id"):
         rel["receiver"] = {"data": {"type": "org-details", "id": deal["org_id"]}}
+    if bank_id:   # Synergy (с 11.12.2026) требует «На счёт» и для наличных: 422 «Выберите счет»
+        rel["receiver-bank-detail"] = {"data": {"type": "account-bank-details", "id": str(bank_id)}}
     base = {"direction": "income", "payment-type": "cash", "status": "executed", "operation-accounted-at": _at(op["received_at"]), "operation-created-at": _at(op["received_at"])}
     receipt = {**base, "amount": op["amount"], "description": f"{marker(op)} {tag}{op['purpose'] or ''}".strip()}
     paid_before = float(deal.get("paid") or 0)
@@ -367,7 +369,10 @@ async def api_bind(request: Request, oid: int):
                 raise _UserError(f"Сделка №{deal.get('number')} не наличная: форма оплаты «{deal.get('form_z') or 'не указана'}», юр. лицо «{deal.get('org_z') or 'не указано'}». "
                                  "Наличные привязываются к сделкам с формой оплаты НАЛ и юр. лицом ИП. Если сделка выбрана верно, подтвердите привязку.")
             forced = f"привязано вручную к сделке не НАЛ/ИП (форма «{deal.get('form_z') or '—'}», юр. лицо «{deal.get('org_z') or '—'}»)"
-        plan = plan_payments(op, deal)                    # дельта без часов/ставки отклоняется здесь, до всякой записи
+        bank_id = str(getattr(s, "cash_bank_id", "") or "").strip()
+        if not bank_id:
+            raise _UserError("Synergy требует поле «На счёт» у платежа, а счёт для наличных не задан (настройка DASH_CASH_BANK_ID). Сообщите владельцу: нужен счёт/касса, на которую записывать наличные.")
+        plan = plan_payments(op, deal, bank_id)                    # дельта без часов/ставки отклоняется здесь, до всякой записи
         if conn.execute("UPDATE cash_ops SET status='binding' WHERE id=? AND status='new'", (oid,)).rowcount != 1:   # замок от двойного нажатия
             conn.rollback()
             raise _UserError("Эта операция уже привязывается или привязана. Обновите страницу.")

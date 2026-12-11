@@ -184,6 +184,7 @@ class Settings(BaseSettings):
     auth_users_dir: str = Field(default="data/auth", description="Каталог с htpasswd-payments и htpasswd-uat (логины страницы входа).")
     auth_session_days: int = Field(default=180, description="Сколько суток действует вход на устройстве (продлевается при каждом открытии страницы).")
     cash_bind_mode: str = Field(default="live", description="Наличные: привязка приходов из группы к сделкам (платежи создаются в Synergy). off — привязка отключена, список остаётся.")
+    cash_bank_id: str = Field(default="", description="Наличные: id счёта получателя («На счёт», account-bank-details) для платежей payment-type=cash; Synergy без него отвечает 422 «Выберите счет».")
     cash_since: str = Field(default="2026-11-16", description="С какой даты приходы из группы «Залоги» попадают в список «Наличные» (более ранние не показываем).")
     invoice_max_send: bool = Field(
         default=False,

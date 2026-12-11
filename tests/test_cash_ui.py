@@ -50,7 +50,7 @@ class FakeCrm:
 
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
-    s = SimpleNamespace(db_path=str(tmp_path / "t.db"), cash_bind_mode="live", cash_since="2026-12-01", max_token="t", max_api="x")
+    s = SimpleNamespace(db_path=str(tmp_path / "t.db"), cash_bind_mode="live", cash_bank_id="7", cash_since="2026-12-01", max_token="t", max_api="x")
     app = FastAPI()
     app.state.settings = s
     app.include_router(cu.router)

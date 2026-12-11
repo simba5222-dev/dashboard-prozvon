@@ -169,8 +169,11 @@ function deltaPreview(d) {
 }
 function dealHtml(d) {
   return `<div class="deal" data-d="${d.id}"><div><div class="t">${esc(d.name || "Без названия")} <span class="mini">№${esc(d.number)}</span>${d.amount_match ? '<span class="tagc ok">сумма совпала</span>' : ""}${d.cash ? '<span class="tagc ok">НАЛ · ИП</span>' : `<span class="tagc no">${esc(d.form_z || "форма не указана")} · ${esc(d.org_z || "юр. лицо не указано")}</span>`}</div>
-    <div class="m">${esc(d.stage || "—")}${d.manager ? " · менеджер " + esc(d.manager) : ""} · клиент ${esc(d.client || "—")}${d.phone ? " · " + esc(d.phone) : ""}${d.address ? " · " + esc(d.address) : ""}</div>${deltaPreview(d)}</div>
-    <div class="n"><b>${d.total ? rub(d.total) : "—"}</b><div class="mini">оплачено ${rub(d.paid)}</div></div></div>`;
+    <div class="m">${esc(d.stage || "—")}${d.manager ? " · менеджер " + esc(d.manager) : ""}${d.created ? " · создана " + esc(d.created) : ""}</div>
+    <div class="m"><b>Клиент:</b> ${esc(d.client || "—")}${d.contact && !(d.client || "").includes(d.contact) ? " · контакт " + esc(d.contact) : ""}${d.phone ? " · " + esc(d.phone) : ""}</div>
+    <div class="m"><b>Техника:</b> ${esc(d.transport || "—")}${d.address ? " · <b>адрес:</b> " + esc(d.address) : ""}</div>
+    <div class="m"><b>Работы:</b> ${d.start ? esc(d.start) : "—"}${d.end ? " — " + esc(d.end) : ""}${d.hours_z ? " · " + d.hours_z + " ч" : ""}${d.rate ? " × " + rub(d.rate) : ""}</div>${deltaPreview(d)}</div>
+    <div class="n"><b>${d.total ? rub(d.total) : "—"}</b><div class="mini">оплачено ${rub(d.paid)}</div>${d.left != null ? `<div class="mini">остаток ${rub(d.left)}</div>` : ""}</div></div>`;
 }
 async function confirmBind() {
   const u = ensureUser(); if (!u || !SELD) return;
