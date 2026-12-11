@@ -81,6 +81,19 @@ def field(body: str, name: str) -> str:
     return m.group(1).strip() if m else ""
 
 
+def _ru_date(v: Any) -> str:
+    """«2026-11-30T00:00:00.000+03:00» → «30.11.2026»; уже готовую строку оставляем как есть."""
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(v or ""))
+    return f"{m.group(3)}.{m.group(2)}.{m.group(1)}" if m else str(v or "").strip()
+
+
+def deal_or_text(deal_value: Any, body: str, name: str) -> str:
+    """Поле сделки важнее описания: описание CRM — снимок заявки на момент создания сделки (11.12.2026 в сделке №66844 там осталось «Начало работ: 16.07.2026» от старой заявки,
+    а настоящая дата — 30.11.2026 в поле сделки). Если поле сделки пусто, берём строку из описания."""
+    v = str(deal_value or "").strip()
+    return v or field(body, name)
+
+
 def person(attrs: dict[str, Any]) -> str:
     return " ".join(x for x in (attrs.get("first-name"), attrs.get("last-name")) if x) or str(attrs.get("name") or "")
 
@@ -92,7 +105,7 @@ def build_text(deal: dict[str, Any], managers: list[str], deal_id: str, company:
     body = plain(a.get("description") or "")
     inn = field(body, "ИНН З") or company_inn
     client = (company or "Клиент не указан") + (f" ИНН : {inn}" if inn else "")
-    price = field(body, "Ц наша") or str((a.get("customs") or {}).get("custom-83") or "")
+    price = str((a.get("customs") or {}).get("custom-83") or "") or field(body, "Ц наша")
     customs = a.get("customs") or {}
     qty = customs.get("custom-27801")
     try:
@@ -117,8 +130,8 @@ def build_text(deal: dict[str, Any], managers: list[str], deal_id: str, company:
              f"Клиент: {client}",
              f"Выставить счёт от: {org}" if org else "⚠️ Выставить счёт от: Юр лицо З в сделке не указано — уточните у менеджера",
              "Транспорт: " + ("; ".join(transports) if transports else "не указан"),
-             f"Начало работ: {field(body, 'Начало работ')}",
-             f"Адрес объекта: {field(body, 'Адрес объекта')}",
+             f"Начало работ: {_ru_date(customs.get('custom-11912')) or field(body, 'Начало работ')}",
+             f"Адрес объекта: {deal_or_text(customs.get('custom-77'), body, 'Адрес объекта')}",
              f"Ц наша: {price}",
              f"Кол-во ед: {qty}",
              f"Ед: {unit}",
