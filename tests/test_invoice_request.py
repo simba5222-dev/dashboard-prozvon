@@ -95,3 +95,9 @@ def test_transport_cards_win_over_deal_type():
     from app.invoice_request import deal_transports
     card = {"attributes": {"brand": "JCB 3CX"}, "relationships": {}}
     assert deal_transports(_Stub([card], "Фронтальный погрузчик"), "1") == ["JCB 3CX"]
+
+
+def test_rate_warning_when_price_differs_from_rate():
+    from app.invoice_request import rate_warning
+    assert "3 000" in rate_warning("3250.0", 3000.0) and "3 250" in rate_warning("3250.0", 3000.0)
+    assert rate_warning("3000.0", 3000.0) == "" and rate_warning("", 3000.0) == ""

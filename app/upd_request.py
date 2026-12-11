@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 
 from app.deal_company_sync import extract_deal_id
-from app.invoice_request import (DEAL_URL, claim_webhook, connect, field, person, plain, recent_duplicate,
+from app.invoice_request import (DEAL_URL, rate_warning, claim_webhook, connect, field, person, plain, recent_duplicate,
                                  release_webhook, transport_name)
 
 logger = logging.getLogger("upd_request")
@@ -63,11 +63,12 @@ def build_text(deal: dict[str, Any], deal_id: str, *, client_name: str, inn: str
              f"Клиент: {client_name or 'Клиент не указан'}" + (f" ИНН : {inn}" if inn else ""),
              "Транспорт: " + ("; ".join(transports) if transports else "не указан"),
              f"Исполнитель: {performer or 'не указан'}",
-             f"Адрес объекта: {field(body, 'Адрес объекта') or cu.get('custom-77') or ''}",
+             f"Адрес объекта: {str(cu.get('custom-77') or '').strip() or field(body, 'Адрес объекта')}",
              f"Период работ: {period}",
              f"Часы З: {hours}",
              f"Ц наша: {price}",
              *([f"Сумма УПД: {upd_total} (Часы З × Ставка З)"] if upd_total else []),
+             *([w] if (w := rate_warning(field(body, "Ц наша"), cu.get("custom-83"))) else []),
              DEAL_URL.format(deal_id),
              "Менеджер(ы): " + (", ".join(managers) if managers else "не указан"),
              "Рапорт — файл в этом сообщении. Ответьте на него файлом УПД."]
