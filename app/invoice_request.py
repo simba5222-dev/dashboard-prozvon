@@ -103,7 +103,7 @@ def build_text(deal: dict[str, Any], managers: list[str], deal_id: str, company:
     """Формат утверждён владельцем 25.11.2026."""
     a = deal.get("attributes") or {}
     body = plain(a.get("description") or "")
-    inn = field(body, "ИНН З") or company_inn
+    inn = company_inn or field(body, "ИНН З")      # ИНН компании сделки важнее описания (снимок старой заявки: 11.12.2026 в 4 из 32 запросов ИНН не совпадал с названием)
     client = (company or "Клиент не указан") + (f" ИНН : {inn}" if inn else "")
     price = str((a.get("customs") or {}).get("custom-83") or "") or field(body, "Ц наша")
     customs = a.get("customs") or {}
