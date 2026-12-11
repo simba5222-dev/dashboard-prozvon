@@ -120,6 +120,8 @@ from app.login import router as login_router  # noqa: E402  страница в�
 app.include_router(login_router)
 from app.cash_ui import router as cash_router  # noqa: E402  наличные: привязка к сделкам (пробный режим)
 app.include_router(cash_router)
+from app.refresh_1c import router as refresh_1c_router  # noqa: E402  кнопка «Обновить из 1С»
+app.include_router(refresh_1c_router)
 from app.cz_ui import router as cz_router  # noqa: E402  централизованные заказчики: список, счета, платежи
 app.include_router(cz_router)
 

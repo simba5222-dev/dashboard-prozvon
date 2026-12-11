@@ -33,7 +33,7 @@
       <input id="q" placeholder="Поиск: клиент, ИНН, сумма, номер счёта 1С, назначение…" autocomplete="off">
       <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><line x1="16" y1="16" x2="21" y2="21"/></svg>
     </div>
-    <span class="sync" id="sync"></span>
+    <button class="btn ghost" id="r1c" title="Подтянуть из 1С свежие счета и платежи прямо сейчас (обычно они приходят раз в 10–30 минут)">⟳ Обновить из 1С</button><span class="sync" id="sync"></span>
   </div>
   <div class="filters" id="filters">
     <label>Статус<select id="f-status"><option value="">Любой</option><option value="not_executed">Не проведен</option><option value="executed">Проведен</option></select></label>
@@ -474,6 +474,29 @@ setInterval(() => { if (!CUR && !$("#modal").classList.contains("open")) load();
     a.firstChild.textContent = d.user;
     document.body.appendChild(a);
   }).catch(function () {});
+})();
+</script>
+<script>
+(function () {
+  const b = document.getElementById("r1c"); if (!b) return;
+  const T = b.textContent; let tm = null;
+  const done = (msg, bad) => { clearInterval(tm); b.disabled = false; b.textContent = T; toast(msg, bad); };
+  async function poll() {
+    try {
+      const s = await (await fetch(BASE + "/payments/api/refresh-1c")).json();
+      if (s.running) { b.textContent = "Обновляю: " + (s.step || "…"); return; }
+      if (!s.started) return;
+      if (s.ok) { done("Обновлено из 1С"); load(); } else done("Обновление не удалось: " + (s.error || "ошибка"), true);
+    } catch (e) { /* связь мигнула — следующий опрос */ }
+  }
+  b.onclick = async () => {
+    b.disabled = true; b.textContent = "Запускаю…";
+    try {
+      const r = await fetch(BASE + "/payments/api/refresh-1c", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({user: localStorage.getItem("payUser") || ""})});
+      const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText);
+      tm = setInterval(poll, 3000);
+    } catch (e) { done(e.message, true); }
+  };
 })();
 </script>
 </body>

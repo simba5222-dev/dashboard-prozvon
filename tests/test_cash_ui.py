@@ -311,3 +311,23 @@ def test_recent_cash_deals_asks_crm_for_cash_form_only(monkeypatch):
     assert res[0]["client"].startswith("Иванов Иван") and res[0]["phone"] == "+79990001122" and res[0]["form_z"] == "Нал" and res[0]["org_z"] == "ИП"
     cu._recent_cash_deals(Cl())
     assert len(calls) == 1                                                                                 # вторая загрузка — из памяти
+
+
+def test_split_between_deals_creates_part_payments_and_undo_removes_all(env):
+    c, ops, crm, tails, _ = env
+    oid = ops[101]["id"]          # 24 750
+    ids = list(DEALS)[:2]
+    body = {"deals": [{"id": ids[0], "amount": 10000}, {"id": ids[1], "amount": 14750}], "user": "Помощник", "force": True}
+    r = c.post(f"/payments/cash/api/{oid}/bind", json=body)
+    assert r.status_code == 200, r.text
+    assert sorted(float(p["amount"]) for p in crm.payments.values()) == [10000.0, 14750.0]
+    assert all("часть платежа" in p["description"] and p["receiver-bank-detail"] if False else "часть платежа" in p["description"] for p in crm.payments.values())
+    assert crm.posts and "receiver-bank-detail" in crm.posts[0]["data"]["relationships"]
+    assert c.post(f"/payments/cash/api/{oid}/undo").status_code == 200 and crm.payments == {}
+
+
+def test_split_sum_must_equal_amount(env):
+    c, ops, crm, *_ = env
+    ids = list(DEALS)[:2]
+    r = c.post(f"/payments/cash/api/{ops[101]['id']}/bind", json={"deals": [{"id": ids[0], "amount": 10000}, {"id": ids[1], "amount": 5000}], "user": "П", "force": True})
+    assert r.status_code == 400 and "должна равняться" in r.json()["error"] and crm.payments == {}

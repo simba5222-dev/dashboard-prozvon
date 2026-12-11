@@ -49,6 +49,7 @@
       <button class="view" data-tab="paid">Оплачены<span class="n" id="n-paid">0</span></button>
       <button class="view" data-tab="all">Все счета<span class="n" id="n-all">0</span></button>
     </div>
+    <button class="btn ghost" id="r1c" title="Подтянуть из 1С свежие счета и платежи прямо сейчас (обычно они приходят раз в 10–30 минут)">⟳ Обновить из 1С</button>
     <div class="search">
       <svg viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
       <input id="q" placeholder="Поиск: клиент, ИНН, номер счёта, сумма, менеджер, назначение…" autocomplete="off">
@@ -317,6 +318,29 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(
 $("#who").textContent = user() || "Ваше имя";
 load();
 setInterval(() => { if (!CUR) load(); }, 90000);
+</script>
+<script>
+(function () {
+  const b = document.getElementById("r1c"); if (!b) return;
+  const T = b.textContent; let tm = null;
+  const done = (msg, bad) => { clearInterval(tm); b.disabled = false; b.textContent = T; toast(msg, bad); };
+  async function poll() {
+    try {
+      const s = await (await fetch(BASE + "/payments/api/refresh-1c")).json();
+      if (s.running) { b.textContent = "Обновляю: " + (s.step || "…"); return; }
+      if (!s.started) return;
+      if (s.ok) { done("Обновлено из 1С"); load(); } else done("Обновление не удалось: " + (s.error || "ошибка"), true);
+    } catch (e) { /* связь мигнула — следующий опрос */ }
+  }
+  b.onclick = async () => {
+    b.disabled = true; b.textContent = "Запускаю…";
+    try {
+      const r = await fetch(BASE + "/payments/api/refresh-1c", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({user: localStorage.getItem("payUser") || ""})});
+      const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText);
+      tm = setInterval(poll, 3000);
+    } catch (e) { done(e.message, true); }
+  };
+})();
 </script>
 </body>
 </html>
