@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import re
 import logging
 from datetime import datetime, timezone
 from typing import Any
@@ -155,7 +156,7 @@ def _handle_locked(deal_id: str, s: Any, conn: Any) -> None:
             client_name, inn = str(ca.get("name") or "").strip(), str(ca.get("inn") or "").strip()
     except Exception:  # noqa: BLE001
         logger.info("запрос УПД: компания сделки %s не прочитана", deal_id)
-    inn = field(plain((deal.get("attributes") or {}).get("description") or ""), "ИНН З") or inn
+    inn = inn or field(plain((deal.get("attributes") or {}).get("description") or ""), "ИНН З")      # ИНН компании сделки важнее описания (там снимок старой заявки)
     transports: list[str] = []
     phone = ""
     try:
@@ -176,6 +177,18 @@ def _handle_locked(deal_id: str, s: Any, conn: Any) -> None:
             performer = f"{pa.get('name') or ''} ИНН : {pa.get('inn') or cu.get('custom-16357') or ''}".strip()
     except Exception:  # noqa: BLE001
         logger.info("запрос УПД: исполнитель сделки %s не прочитан", deal_id)
+    exec_inn = re.sub(r"\D", "", str(cu.get("custom-16357") or ""))      # «ИНН И» в сделке: компания исполнителя может быть не привязана (custom-98 пуст), а ИНН вписан
+    if not performer and exec_inn:
+        name = ""
+        try:
+            for c in cl.get("companies", per_page=5, **{"filter[inn]": exec_inn}).get("data") or []:
+                ca = c.get("attributes") or {}
+                if re.sub(r"\D", "", str(ca.get("inn") or "")) == exec_inn and ca.get("name"):
+                    name = str(ca["name"]).strip()
+                    break
+        except Exception:  # noqa: BLE001
+            logger.info("запрос УПД: компания исполнителя по ИНН %s не найдена", exec_inn)
+        performer = f"{name} ИНН : {exec_inn}".strip()
     if not performer and phone:
         performer = f"компания не указана, телефон на транспорте {phone}"
     text = build_text(deal, deal_id, client_name=client_name, inn=inn, transports=transports, performer=performer,
