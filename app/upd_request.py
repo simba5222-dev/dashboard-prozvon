@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 
 from app.deal_company_sync import extract_deal_id
-from app.invoice_request import (DEAL_URL, rate_warning, claim_webhook, connect, field, person, plain, recent_duplicate,
+from app.invoice_request import (DEAL_URL, claim_webhook, connect, field, person, plain, recent_duplicate,
                                  release_webhook, transport_name)
 
 logger = logging.getLogger("upd_request")
@@ -52,7 +52,7 @@ def build_text(deal: dict[str, Any], deal_id: str, *, client_name: str, inn: str
         hours = f"{float(cu.get('custom-11379')):g}"
     except (TypeError, ValueError):
         hours = str(cu.get("custom-11379") or "")
-    price = field(body, "Ц наша") or str(cu.get("custom-83") or "")
+    price = str(cu.get("custom-83") or "")      # только «Ставка З» сделки (решение владельца 11.12.2026)
     try:
         total = float(cu.get("custom-11379")) * float(cu.get("custom-83"))
         upd_total = (f"{total:,.2f}".replace(",", " ").replace(".", ",")[:-3] if abs(total - round(total)) < 0.005
@@ -68,7 +68,6 @@ def build_text(deal: dict[str, Any], deal_id: str, *, client_name: str, inn: str
              f"Часы З: {hours}",
              f"Ц наша: {price}",
              *([f"Сумма УПД: {upd_total} (Часы З × Ставка З)"] if upd_total else []),
-             *([w] if (w := rate_warning(field(body, "Ц наша"), cu.get("custom-83"))) else []),
              DEAL_URL.format(deal_id),
              "Менеджер(ы): " + (", ".join(managers) if managers else "не указан"),
              "Рапорт — файл в этом сообщении. Ответьте на него файлом УПД."]

@@ -118,6 +118,7 @@ def main() -> int:
         json.dumps({"plan": plan, "missing": missing, "intercompany": intercompany}, ensure_ascii=False, indent=1), encoding="utf-8")
     if args.apply:
         ok = fail = 0
+        nameless: list[str] = []
         for p in todo:
             try:
                 cl.patch(f"companies/{p['company_id']}", {"data": {"type": "companies", "id": str(p["company_id"]),
@@ -132,8 +133,15 @@ def main() -> int:
                     fail += 1
                     print("  не подтверждено:", p["company_id"], p["crm_name"], back)
             except Exception as exc:  # noqa: BLE001
+                resp = getattr(exc, "response", None)
+                if resp is not None and resp.status_code == 422 and "Название" in resp.text and "пустым" in resp.text:
+                    # карточка компании в CRM без названия: Synergy не принимает ЛЮБУЮ правку (11.12.2026: 8 таких карточек валили службу). Не ошибка загрузки — пусть заполнят название в CRM.
+                    nameless.append(str(p["company_id"]))
+                    continue
                 fail += 1
                 print("  ошибка:", p["company_id"], str(exc)[:80])
+        if nameless:
+            print(f"  пропущено карточек без названия в CRM: {len(nameless)} (заполните название): {', '.join(nameless)}")
         print(f"записано и проверено {ok}, ошибок {fail}")
         return 1 if fail else 0
     return 0

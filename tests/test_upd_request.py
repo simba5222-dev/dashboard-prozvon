@@ -16,7 +16,7 @@ def test_pick_report():
 def test_text_and_period():
     deal = {"attributes": {"number": 66894, "description": "Адрес объекта: СПб, Стачек<br>Ц наша: 2750.0",
                            "customs": {"custom-11912": "2026-11-21T00:00:00.000+03:00",
-                                       "custom-11913": "2026-11-23T00:00:00.000+03:00", "custom-11379": "8.0"}}}
+                                       "custom-11913": "2026-11-23T00:00:00.000+03:00", "custom-11379": "8.0", "custom-83": 2750.0}}}
     t = build_text(deal, "1", client_name="АО П", inn="7805059786", transports=["МТЗ"], performer="ООО И ИНН : 1", managers=["А Б"])
     assert "Период работ: 21.11.2026 – 23.11.2026" in t and "Часы З: 8" in t and "Ц наша: 2750.0" in t
     assert ru_date("") == "" and ru_date("2026-11-21T00:00") == "21.11.2026"

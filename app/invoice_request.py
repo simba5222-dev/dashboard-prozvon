@@ -94,19 +94,6 @@ def deal_or_text(deal_value: Any, body: str, name: str) -> str:
     return v or field(body, name)
 
 
-def rate_warning(price: Any, rate: Any) -> str:
-    """Сумма запроса = количество × «Ставка З» (решение владельца 26.11.2026), а клиенту менеджер называет «Ц наша» (из заявки). Если числа разные, счёт уйдёт на «Ставку З» —
-    11.12.2026 по сделке №66997 пришёл запрос на 24 000 вместо 26 000: «Ц наша» 3 250, а «Ставка З» в сделке осталась 3 000. Не молчим: пишем предупреждение."""
-    try:
-        p, r = float(str(price).replace(" ", "").replace(",", ".")), float(rate)
-    except (TypeError, ValueError):
-        return ""
-    if abs(p - r) < 0.005:
-        return ""
-    f = lambda v: f"{v:,.2f}".replace(",", " ").rstrip("0").rstrip(".").replace(".", ",")
-    return f"⚠️ «Ставка З» в сделке {f(r)} ₽ не совпадает с «Ц наша» {f(p)} ₽: сумма посчитана по Ставке З — сверьте цену с менеджером до выставления."
-
-
 def person(attrs: dict[str, Any]) -> str:
     return " ".join(x for x in (attrs.get("first-name"), attrs.get("last-name")) if x) or str(attrs.get("name") or "")
 
@@ -118,7 +105,7 @@ def build_text(deal: dict[str, Any], managers: list[str], deal_id: str, company:
     body = plain(a.get("description") or "")
     inn = company_inn or field(body, "ИНН З")      # ИНН компании сделки важнее описания (снимок старой заявки: 11.12.2026 в 4 из 32 запросов ИНН не совпадал с названием)
     client = (company or "Клиент не указан") + (f" ИНН : {inn}" if inn else "")
-    price = field(body, "Ц наша") or str((a.get("customs") or {}).get("custom-83") or "")
+    price = str((a.get("customs") or {}).get("custom-83") or "")      # счёт считаем только по «Ставке З» сделки; заявку и описание не смотрим (решение владельца 11.12.2026)
     customs = a.get("customs") or {}
     qty = customs.get("custom-27801")
     try:
@@ -152,7 +139,6 @@ def build_text(deal: dict[str, Any], managers: list[str], deal_id: str, company:
              DEAL_URL.format(deal_id),
              "Менеджер(ы): " + (", ".join(managers) if managers else "не указан"),
              *(extra_lines or []),
-             *([w] if (w := rate_warning(field(body, "Ц наша"), customs.get("custom-83"))) else []),
              *total_lines]
     return "\n".join(lines)
 
