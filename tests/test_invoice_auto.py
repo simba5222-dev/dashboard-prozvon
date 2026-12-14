@@ -104,6 +104,13 @@ def test_live_sends_to_manager_and_copy_to_owner(conn):
     assert r2["status"] == "dup" and sent2 == []
 
 
+def test_force_resends_corrected_invoice_after_1c_edit(conn):
+    run(conn, mode="live")
+    sent = []
+    r = ia.process(conn, Client(), lambda owner, pdf, text: sent.append((owner, text)), "1", "77", "Помощник", "live", "15348652", lambda uid, fio: 111, force=True)
+    assert r["status"] == "sent" and sent[0][0] == "111" and "ИСПРАВЛЕННЫЙ" in sent[0][1] and "Исправленный автосчёт отправлен" in sent[1][1]
+
+
 def test_live_problem_goes_only_to_owner(conn):
     r, sent = run(conn, Client(inn="7700000000"), mode="live")
     assert r["status"] == "problem" and [s[0] for s in sent] == ["15348652"] and "НЕ отправлен" in sent[0][2]

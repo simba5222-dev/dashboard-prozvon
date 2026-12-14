@@ -223,8 +223,17 @@ function bindPicks() {
 function renderFoot() {
   const r = CUR.inv, changed = PICK && PICK !== (r.deal_id || "");
   $("#d-foot").innerHTML = `<div class="btns"><button class="btn" id="go" ${changed ? "" : "disabled"}>${r.deal_id ? "Сменить сделку" : "Привязать к сделке"}</button>
-    ${r.deal_id ? '<button class="btn warn" id="clr">Открепить сделку</button>' : ""}<button class="btn ghost" id="cancel">Закрыть</button></div>`;
+    ${r.deal_id ? '<button class="btn warn" id="clr">Открепить сделку</button><button class="btn" id="rsd" title="Счёт поправили в 1С: менеджеру уйдёт новый файл">Отправить менеджеру заново</button>' : ""}<button class="btn ghost" id="cancel">Закрыть</button></div>`;
   $("#go").onclick = () => save(PICK); $("#cancel").onclick = closeDrawer; if ($("#clr")) $("#clr").onclick = () => save("");
+  if ($("#rsd")) $("#rsd").onclick = resend;
+}
+async function resend() {
+  const r = CUR.inv;
+  if (!confirm(`Счёт ${r.number} поправили в 1С? Менеджеру уйдёт новый файл с пометкой «Исправленный». Перед этим лучше нажать «Обновить из 1С», чтобы взять последнюю версию.`)) return;
+  $("#rsd").disabled = true;
+  try { const j = await jpost(api(`/inv/${r.id}/resend`), {user: user()}); toast(j.ok ? "Новый счёт отправлен менеджеру в MAX." : "Менеджеру не отправлен: " + (j.note || j.status), !j.ok); }
+  catch (e) { toast(e.message, true); }
+  $("#rsd").disabled = false;
 }
 async function save(dealId, confirmed) {
   const r = CUR.inv, d = CUR.deals.find(x => x.id === dealId);

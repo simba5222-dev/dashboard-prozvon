@@ -66,12 +66,12 @@ def _digits(x: Any) -> str:
 
 
 def process(conn: sqlite3.Connection, client: Any, send: Callable[[str, Path, str], None], iid: str, deal_id: str, user: str, mode: str,
-            owner: str, max_id_of_manager: Callable[[str, str], int | None] | None = None) -> dict:
+            owner: str, max_id_of_manager: Callable[[str, str], int | None] | None = None, force: bool = False) -> dict:
     """Одна привязка счёта к сделке → PDF + проверки + отправка владельцу. Возвращает итог (для журнала и тестов), исключений наружу не бросает.
     `send(owner, pdf, text)` — отправка файла в MAX; `max_id_of_manager(synergy_user_id, crm_name)` — подключён ли у менеджера MAX."""
     ensure(conn)
     done = conn.execute("SELECT status FROM auto_invoices WHERE inv_id=? AND deal_id=?", (iid, str(deal_id))).fetchone()
-    if done and done[0] in ("shown", "problem", "sent"):
+    if done and done[0] in ("shown", "problem", "sent") and not force:
         return {"status": "dup", "note": "уже обрабатывали"}
 
     def finish(status: str, note: str, number: str = "", file: str = "") -> dict:
@@ -144,12 +144,12 @@ def process(conn: sqlite3.Connection, client: Any, send: Callable[[str, Path, st
                  + ("⚠️ " + "\n⚠️ ".join(problems) if problems else "") + "\nСчёт отправляет помощник вручную.")
             return finish("problem", "; ".join(problems) or "нет MAX у менеджера", number, str(pdf))
         try:
-            send(str(mgr_id), pdf, "🧾 Счёт по вашей сделке (подготовлен автоматически по данным 1С)\n" + body + "\nЕсли что-то не так — напишите помощнику по счетам.")
+            send(str(mgr_id), pdf, ("🧾 ИСПРАВЛЕННЫЙ счёт по вашей сделке (в 1С внесены изменения, прежний файл недействителен)\n" if force else "🧾 Счёт по вашей сделке (подготовлен автоматически по данным 1С)\n") + body + "\nЕсли что-то не так — напишите помощнику по счетам.")
         except Exception as e:   # noqa: BLE001 — менеджеру не дошло: владелец узнает, повторно слепо не шлём
             logger.exception("автосчёт: менеджеру не отправлено")
             send(owner, pdf, "🧾 Автосчёт: отправка менеджеру не удалась (" + str(e)[:150] + ").\n" + body + "\nОтправьте вручную.")
             return finish("send_failed", str(e)[:300], number, str(pdf))
-        send(owner, pdf, "🧾 Автосчёт отправлен менеджеру " + fio + ".\n" + body + "\n✅ " + "; ".join(checks))
+        send(owner, pdf, ("🧾 Исправленный автосчёт отправлен менеджеру " if force else "🧾 Автосчёт отправлен менеджеру ") + fio + ".\n" + body + "\n✅ " + "; ".join(checks))
         return finish("sent", "отправлено менеджеру " + fio, number, str(pdf))
     text = (f"🧾 Автосчёт, режим показа. Менеджеру НЕ отправлено, в CRM ничего не записано.\n"
             f"Счёт № {ip.print_number(number)} от {ip.long_date(data['date'])}, {data.get('org_name')}\n"
@@ -191,26 +191,54 @@ def on_bound(settings: Any, iid: str, deal_id: Any, user: str) -> None:
     threading.Thread(target=_run, args=(settings, iid, str(deal_id), user, mode), daemon=True, name="invoice-auto").start()
 
 
+def _do(settings: Any, iid: str, deal_id: str, user: str, mode: str, force: bool = False) -> dict:
+    """Собрать и отправить автосчёт; возвращает итог process(). Общее для привязки (фон) и повторной отправки."""
+    from app.invoice_max import Max, manager_for_user, max_id_of
+    from app.payments_ui import _client, _db
+    conn = _db(settings)
+    if mode not in ("show", "live"):
+        return {"status": "off"}
+    mx = Max(settings.max_token, settings.max_api)
+
+    def send(owner: str, pdf: Path, text: str) -> None:
+        token = mx.upload_file(pdf.name, pdf.read_bytes())
+        mx.send_file(token, user_id=int(owner), text=text)
+
+    def has_max(uid: str, fio: str) -> int | None:
+        m = manager_for_user(conn, uid, fio)
+        return max_id_of(conn, m[0]) if m else None
+
+    r = process(conn, _client(settings), send, iid, deal_id, user, mode, settings.period_notify_user, has_max, force=force)
+    logger.info("автосчёт%s по счёту %s, сделка %s: %s (%s)", " (повторно)" if force else "", iid, deal_id, r.get("status"), r.get("note"))
+    return r
+
+
+def resend(settings: Any, iid: str, deal_id: str, user: str) -> dict:
+    """Повторная отправка менеджеру после правки счёта в 1С: берём свежую выгрузку, при расхождении суммы выравниваем счёт Synergy по 1С."""
+    from app.payments_ui import _client, _db
+    conn = _db(settings)
+    ensure(conn)
+    inv = conn.execute("SELECT number, amount FROM inv_cache WHERE id=?", (iid,)).fetchone()
+    if not inv or not inv[0]:
+        return {"status": "skipped", "note": "у счёта нет номера 1С"}
+    row = conn.execute("SELECT data FROM onec_invoice_json WHERE number=?", (inv[0],)).fetchone()
+    if not row:
+        return {"status": "no_data", "note": "в выгрузке 1С этого счёта нет (старше трёх дней?) — нажмите «Обновить из 1С» и повторите"}
+    amount = float(json.loads(row[0]).get("amount") or 0)
+    if abs(amount - float(inv[1] or 0)) > 0.01:
+        cl = _client(settings)
+        cl.patch(f"invoices/{iid}", {"data": {"type": "invoices", "id": str(iid), "attributes": {"amount": amount}}})
+        conn.execute("UPDATE inv_cache SET amount=? WHERE id=?", (amount, iid))
+        conn.commit()
+        logger.info("повторная отправка счёта %s: сумма в Synergy выровнена по 1С %s → %s", iid, inv[1], amount)
+    return _do(settings, iid, str(deal_id), user, "live" if getattr(settings, "invoice_auto", "off") == "live" else getattr(settings, "invoice_auto", "off"), force=True)
+
+
 def _run(settings: Any, iid: str, deal_id: str, user: str, mode: str) -> None:
     try:
-        from app.invoice_max import Max, manager_for_user, max_id_of
-        from app.payments_ui import _client, _db
+        from app.payments_ui import _db
         conn = _db(settings)
-        if mode in ("show", "live"):
-            mx = Max(settings.max_token, settings.max_api)
-
-            def send(owner: str, pdf: Path, text: str) -> None:
-                token = mx.upload_file(pdf.name, pdf.read_bytes())
-                mx.send_file(token, user_id=int(owner), text=text)
-
-            def has_max(uid: str, fio: str) -> int | None:
-                m = manager_for_user(conn, uid, fio)
-                return max_id_of(conn, m[0]) if m else None
-
-            r = process(conn, _client(settings), send, iid, deal_id, user, mode, settings.period_notify_user, has_max)
-            logger.info("автосчёт по счёту %s, сделка %s: %s (%s)", iid, deal_id, r.get("status"), r.get("note"))
-        else:
-            r = {"status": "off"}
+        r = _do(settings, iid, deal_id, user, mode)
         text = unsent_notice(conn, iid, deal_id, user, r)
         if text and getattr(settings, "invoice_chat_id", "") and getattr(settings, "max_token", ""):
             from app.invoice_request import send_max

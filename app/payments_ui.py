@@ -911,6 +911,26 @@ async def api_inv_set_deal(request: Request, iid: str):
     return await _run(request, lambda: _inv_set_deal(request.app.state.settings, iid, body))
 
 
+@router.post("/payments/api/inv/{iid}/resend")
+async def api_inv_resend(request: Request, iid: str):
+    """Счёт поправили в 1С — отправить менеджеру новый файл (старая привязка к сделке остаётся)."""
+    body = await request.json()
+
+    def go():
+        settings: Settings = request.app.state.settings
+        conn = _db(settings)
+        row = _one(conn, "SELECT deal_id, number FROM inv_cache WHERE id=?", (iid,))
+        if not row or not row["deal_id"]:
+            raise _UserError("Счёт не привязан к сделке: сначала привяжите, и файл уйдёт менеджеру сам.")
+        from app import invoice_auto
+        r = invoice_auto.resend(settings, iid, str(row["deal_id"]), str(body.get("user") or "").strip()[:60] or "не указано")
+        conn.execute("INSERT INTO pay_allocations (grp,ts,user,action,payment_id,deal_id,invoice_id,note) VALUES (?,?,?,?,?,?,?,?)",
+                     (uuid.uuid4().hex[:12], _now(), str(body.get("user") or "не указано")[:60], "inv_resend", "", str(row["deal_id"]), iid, f"{r.get('status')}: {r.get('note')}"[:300]))
+        conn.commit()
+        return {"ok": r.get("status") == "sent", "status": r.get("status"), "note": r.get("note")}
+    return await _run(request, go)
+
+
 def _inv_bind_warnings(cl, conn, iid: str, deal_id: str) -> list[str]:
     """Перед привязкой счёта к сделке: сумма не как в запросе счёта по этой сделке, ИНН плательщика не тот, что у компании сделки.
     Только чтение; не смогли прочитать — молчим."""
