@@ -69,6 +69,13 @@ def problems():
         log = sh("journalctl", "-u", unit, "--since", f"-{limit} seconds", "-g", "Failed with result",
                  "--no-pager", "-o", "short-iso").splitlines()
         log = [l for l in log if "Failed with result" in l]
+        # после падения служба успешно отработала (строка «Finished» позже) — тревогу не повторяем (14.12.2026: недельная
+        # служба балансов поправлена 11.12, а сторож напоминал о падении 07.12 каждые сутки до конца окна в 8 суток)
+        if log:
+            ok_log = [l for l in sh("journalctl", "-u", unit, "--since", f"-{limit} seconds", "-g", "Finished finance",
+                                    "--no-pager", "-o", "short-iso").splitlines() if "Finished" in l]
+            if ok_log and ok_log[-1].split()[0] > log[-1].split()[0]:
+                log = []
         if log:
             out[f"fail:{name}:{log[-1].split()[0]}"] = f"{unit} упала ({log[-1].split()[0][:16].replace('T', ' ')}), смотрите journalctl -u {unit}"
         # тишина: таймер давно не запускал службу
