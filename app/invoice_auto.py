@@ -99,14 +99,20 @@ def process(conn: sqlite3.Connection, client: Any, send: Callable[[str, Path, st
     else:
         checks.append("сумма 1С = сумма в Synergy")
 
-    deal = client.get(f"deals/{deal_id}", include="company,responsible")
+    deal = client.get(f"deals/{deal_id}", include="company,companies,responsible")
     res = deal.get("data") or {}
     inc = {(i["type"], str(i["id"])): i for i in deal.get("included") or []}
     comp = inc.get(("companies", _rel(res, "company") or ""), {}).get("attributes") or {}
-    if _digits(comp.get("inn")) and _digits(comp.get("inn")) == _digits(data.get("cp_inn")):
-        checks.append("ИНН плательщика = ИНН компании сделки")
+    # ИНН клиента сделки: главная компания, любая из компаний сделки и поле «ИНН З» (у части сделок связь «company» пуста,
+    # хотя компания в списке компаний и ИНН в поле заполнены верно — 14.12.2026, сделка №66868)
+    cu = (res.get("attributes") or {}).get("customs") or {}
+    deal_inns = {_digits(comp.get("inn")), _digits(cu.get("custom-16356"))}
+    deal_inns |= {_digits((i.get("attributes") or {}).get("inn")) for (t_, _id), i in inc.items() if t_ == "companies"}
+    deal_inns.discard("")
+    if _digits(data.get("cp_inn")) and _digits(data.get("cp_inn")) in deal_inns:
+        checks.append("ИНН плательщика = ИНН клиента сделки")
     else:
-        problems.append(f"ИНН плательщика в 1С {data.get('cp_inn') or '—'}, а у компании сделки {comp.get('inn') or '—'}")
+        problems.append(f"ИНН плательщика в 1С {data.get('cp_inn') or '—'}, а у клиента сделки {', '.join(sorted(deal_inns)) or '—'}")
     if syn_inn and syn_inn != _digits(data.get("cp_inn")):
         problems.append(f"ИНН плательщика в счёте Synergy {syn_inn} не совпадает с 1С {data.get('cp_inn')}")
 
