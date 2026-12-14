@@ -135,11 +135,15 @@ def main() -> int:
             # Поэтому стороны обезличиваем, а кто есть кто, решает разбор.
             text = text.replace("operator:", "сторона A:").replace("client:", "сторона B:")
             яндексом = settings.screen_engine == "yandex"
+            claude = settings.screen_engine == "claude"   # решение владельца 08.12.2026
             verdict = analyzer.screen_call(
                 text, row["active_names"] or "",
                 api_key=(settings.yandex_api_key if яндексом
+                         else settings.anthropic_api_key if claude
                          else settings.openai_api_key) or "",
-                model=settings.yandex_model if яндексом else settings.analysis_model,
+                model=(settings.yandex_model if яндексом
+                       else settings.anthropic_model if claude
+                       else settings.analysis_model),
                 engine=settings.screen_engine, folder=settings.yandex_folder or "",
                 own_company=settings.own_company,
                 known=search_calls.number_profile(conn, row["client_phone"], buyers),
