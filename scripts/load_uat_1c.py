@@ -15,6 +15,8 @@ ap.add_argument("--exreq", action="store_true")
 ap.add_argument("--state", action="store_true")
 ap.add_argument("--until", default="")
 ap.add_argument("--numbers", action="store_true")
+ap.add_argument("--inreq", action="store_true")      # ИНН заказчиков сделок без номера реализации
+ap.add_argument("--inn")                            # вывод onec_realizations_by_inn.py
 a = ap.parse_args()
 conn = uat_test._db(get_settings())
 if a.state:
@@ -24,6 +26,10 @@ elif a.exreq:
     print(json.dumps(uat_test.onec_executor_request(conn), ensure_ascii=False))
 elif a.ex:
     print(uat_test.store_executors(conn, json.load(open(a.ex))))
+elif a.inreq:
+    print(json.dumps(uat_test.onec_inn_request(conn), ensure_ascii=False))
+elif a.inn:
+    print(uat_test.store_real_inn(conn, json.load(open(a.inn))))
 elif a.numbers:
     print(json.dumps(uat_test.onec_numbers(conn), ensure_ascii=False))
 else:

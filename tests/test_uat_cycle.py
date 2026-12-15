@@ -382,3 +382,55 @@ def test_auto_hints_reflect_payments_and_missing_docs(env):
     ready_for_checks(env)
     c = row(env)["checks"]
     assert c["paid"]["auto"] == "ok" and c["closing"]["auto"] in ("unknown", "ok") and c["exec"]["auto"] in ("no", "unknown")
+
+
+# ───────────────────────── 6. реализация по ИНН и сумме, когда номера в сделке нет (15.12.2026) ──────────────
+
+def put_inn_docs(env, docs, inn="7700000001"):
+    env.conn.execute("INSERT OR REPLACE INTO uat_1c (kind, key, data) VALUES ('realinn', ?, ?)", (inn, json.dumps(docs, ensure_ascii=False)))
+    env.conn.commit()
+
+
+def customer_inn(env):
+    return row(env)["inn_z"]
+
+
+def test_realization_found_by_inn_and_sum_without_number(env):
+    rate(env, "11", pct=30)
+    rate(env, "12", pct=25)
+    load(env)
+    r = row(env)
+    inn, s = r["inn_z"], r["sum_z"]
+    assert inn and s and r["onec"] is None and "нет реализации" in r["reasons"]
+    end = r["end"] or r["start"] or "2026-10-15"
+    put_inn_docs(env, [{"number": "СКБП-900", "date": end[:10], "posted": True, "amount": s, "org": "СК ТЕХНОРЕСУРС ООО", "cp": "Заказчик", "inn": inn, "lines": []},
+                       {"number": "СКБП-901", "date": end[:10], "posted": True, "amount": s + 500, "org": "", "cp": "Заказчик", "inn": inn, "lines": []}], inn=inn)
+    r = row(env)
+    assert r["onec"]["found"] and r["onec"]["number"] == "СКБП-900" and r["onec"]["auto"]
+    assert "нет реализации" not in r["reasons"]
+    assert any("найдена автоматически" in f["text"] for f in r["onec_flags"])
+    assert r["checks"]["closing"]["auto"] == "ok"
+
+
+def test_inn_match_is_not_guessed_when_ambiguous_or_wrong_period(env):
+    rate(env, "11", pct=30)
+    rate(env, "12", pct=25)
+    load(env)
+    r = row(env)
+    inn, s = r["inn_z"], r["sum_z"]
+    end = (r["end"] or r["start"] or "2026-10-15")[:10]
+    doc = lambda n, d: {"number": n, "date": d, "posted": True, "amount": s, "org": "", "cp": "З", "inn": inn, "lines": []}
+    put_inn_docs(env, [doc("А-1", end), doc("А-2", end)], inn=inn)
+    r = row(env)
+    assert not r["onec"]["found"] and "несколько" in r["onec"]["note"] and "нет реализации" in r["reasons"]
+    put_inn_docs(env, [doc("А-3", "2020-01-01")], inn=inn)            # та же сумма, но за много лет до работ
+    r = row(env)
+    assert not r["onec"]["found"] and "нет реализации" in r["reasons"]
+
+
+def test_inn_request_lists_only_deals_without_number(env):
+    load(env)
+    assert [x["inn"] for x in u.onec_inn_request(env.conn)] == [row(env)["inn_z"]]
+    env.crm.deals["90001"]["attributes"]["customs"]["custom-26749"] = "СКБП-777"
+    load(env)
+    assert u.onec_inn_request(env.conn) == []

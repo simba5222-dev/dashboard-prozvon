@@ -695,6 +695,29 @@ def onec_numbers(conn) -> list[str]:
     return sorted(out)
 
 
+def onec_inn_request(conn) -> list[dict]:
+    """ИНН заказчиков сделок без номера реализации — по ним выгрузка из 1С ищет реализации сама (с самой ранней даты работ минус запас)."""
+    need: dict[str, str] = {}
+    for (data,) in conn.execute("SELECT data FROM uat_deals").fetchall():
+        d = json.loads(data)
+        no = str(d.get("realiz_no") or "").strip()
+        inn = (d.get("inn_z") or "").strip()
+        if inn and (not no or no.lower() in NO_DOC):
+            ref = d.get("start") or d.get("end") or ""
+            since = (datetime.strptime(ref[:10], "%Y-%m-%d") - timedelta(days=30)).strftime("%Y-%m-%d") if ref[:10] else "2026-09-01"
+            need[inn] = min(need.get(inn, since), since)
+    return [{"inn": k, "since": max(v, "2026-06-01")} for k, v in sorted(need.items())]
+
+
+def store_real_inn(conn, items: list[dict]) -> dict:
+    n = 0
+    for it in items:
+        conn.execute("INSERT OR REPLACE INTO uat_1c (kind, key, data) VALUES ('realinn', ?, ?)", (it["inn"], json.dumps(it["docs"], ensure_ascii=False)))
+        n += len(it["docs"])
+    conn.commit()
+    return {"inns": len(items), "docs": n}
+
+
 _RC_CACHE: dict = {}      # последняя прочитанная выгрузка: (соединение, отпечаток, поступления). Соединение держим, чтобы «то же» не путалось с другим
 
 
@@ -747,11 +770,24 @@ def _prepayments(conn, doc: dict, need: float) -> list[dict]:
 
 
 def onec_for_deal(conn, d: dict) -> dict | None:
-    """Реализация и поступления 1С по сделке. Номер реализации в 1С повторяется по годам, поэтому из документов с этим номером
-    берём тот, что совпал по ИНН/названию заказчика и стоит рядом по дате; без такого совпадения документ не подставляем."""
+    """Реализация и поступления 1С по сделке. Сначала по номеру реализации из сделки; номер в 1С повторяется по годам, поэтому из документов с
+    таким номером берём тот, что совпал по ИНН/названию заказчика и стоит рядом по дате. Если номера в сделке нет (или по нему ничего не
+    подошло) — подбираем документ по ИНН заказчика, сумме и датам (15.12.2026), см. _find_by_inn."""
     no = str(d.get("realiz_no") or "").strip()
-    if not no or no.lower() in NO_DOC:
-        return None
+    by_no = _by_number(conn, d, no) if no and no.lower() not in NO_DOC else None
+    if by_no and by_no.get("found"):
+        return _onec_result(conn, by_no["doc"], by_no["matched_by"])
+    auto = _find_by_inn(conn, d)
+    if auto and auto.get("found"):
+        return _onec_result(conn, auto["doc"], auto["matched_by"], auto=True)
+    if by_no:
+        return {"found": False, "number": no, "note": by_no["note"]}
+    if auto:
+        return {"found": False, "number": "", "note": auto["note"], "auto": True}
+    return None
+
+
+def _by_number(conn, d: dict, no: str) -> dict | None:
     row = conn.execute("SELECT data FROM uat_1c WHERE kind='real' AND key=?", (no,)).fetchone()
     if not row:
         return None
@@ -771,7 +807,42 @@ def onec_for_deal(conn, d: dict) -> dict | None:
         if score > best_score:
             best, best_score = doc, score
     if not best or best_score < 6:
-        return {"found": False, "number": no, "note": "в 1С есть документы с таким номером, но заказчик/дата не совпали"}
+        return {"found": False, "note": "в 1С есть документы с таким номером, но заказчик/дата не совпали"}
+    return {"found": True, "doc": best, "matched_by": "ИНН" if want_inn and best.get("inn") == want_inn else "название заказчика"}
+
+
+REAL_BEFORE, REAL_AFTER = 10, 75     # окно даты реализации вокруг конца работ (или начала), дней: акт обычно выставляют после работ
+
+
+def _find_by_inn(conn, d: dict) -> dict | None:
+    """Документ реализации без номера в сделке: ИНН заказчика + сумма + дата рядом с работами (+ наша организация, если известна).
+    Подходит ровно один — берём; несколько — не угадываем, называем кандидатов; ни одного — не нашли."""
+    inn, sum_z = (d.get("inn_z") or "").strip(), float(d.get("sum_z") or 0)
+    if not inn or sum_z <= 0:
+        return None
+    row = conn.execute("SELECT data FROM uat_1c WHERE kind='realinn' AND key=?", (inn,)).fetchone()
+    if not row:
+        return None
+    ref = d.get("end") or d.get("start") or ""
+    cands = []
+    for doc in json.loads(row["data"]):
+        if abs(float(doc.get("amount") or 0) - sum_z) > AMOUNT_TOL:
+            continue
+        dd = _days(doc.get("date") or "", ref) if ref else None
+        if ref and (dd is None or not -REAL_BEFORE <= dd <= REAL_AFTER):    # _days(a, b) = a − b: реализация позже конца работ → dd > 0
+            continue
+        org = _org_from_1c(doc.get("org") or "")
+        if d.get("org_z") and org and str(d["org_z"]).strip().lower() != org.lower():
+            continue
+        cands.append(doc)
+    if not cands:
+        return {"found": False, "note": f"по ИНН {inn} в 1С нет реализации на сумму {money(sum_z)} около дат работ"}
+    if len(cands) > 1:
+        return {"found": False, "note": "по ИНН и сумме подходят несколько реализаций: " + ", ".join(f"{c['number']} от {c['date']}" for c in cands[:4]) + " — укажите номер в сделке"}
+    return {"found": True, "doc": cands[0], "matched_by": "ИНН, сумма и дата (номер в сделке не указан)"}
+
+
+def _onec_result(conn, best: dict, matched_by: str, auto: bool = False) -> dict:
     rc = []
     for x in _receipts(conn):
         for ln in x.get("lines") or []:
@@ -787,7 +858,9 @@ def onec_for_deal(conn, d: dict) -> dict | None:
             paid = round(sum(float(r["sum"] or 0) for r in rc), 2)
     return {"found": True, "number": best["number"], "date": best["date"], "amount": best["amount"], "posted": best["posted"], "org": best["org"],
             "cp": best["cp"], "inn": best["inn"], "lines": best.get("lines") or [], "receipts": rc, "paid": paid,
-            "matched_by": "ИНН" if want_inn and best.get("inn") == want_inn else "название заказчика"}
+            "matched_by": matched_by, "auto": auto}
+
+
 
 
 
@@ -938,7 +1011,11 @@ def ledger_row(conn, d: dict) -> dict:
     if not d.get("realiz_no") or str(d.get("realiz_no")).strip().lower() in NO_DOC:
         reasons.append("нет реализации")
     onec = onec_for_deal(conn, d)
+    if onec and onec.get("found") and onec.get("auto") and onec.get("posted") and "нет реализации" in reasons:
+        reasons.remove("нет реализации")        # номера в сделке нет, но реализация найдена по ИНН и сумме
     flags = _onec_flags(onec, sum_z, pay_state)
+    if onec and onec.get("found") and onec.get("auto"):
+        flags.append({"level": "info", "text": f"реализация {onec['number']} от {onec['date']} найдена автоматически по ИНН, сумме и датам: внесите номер в сделку CRM"})
     ex1c = onec_executor_for_deal(conn, d)
     flags += _exec_flags(ex1c, d)
     if not xl and sum_z and paid > sum_z + 1:

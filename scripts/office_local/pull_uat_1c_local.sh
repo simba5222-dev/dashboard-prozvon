@@ -1,3 +1,7 @@
+синтаксис-ок
+17:$PY scripts/load_uat_1c.py --inreq > "$D/inreq.json"
+18:( cd $SR && $PY onec_realizations_by_inn.py < "$D/inreq.json" > "$D/realinn.json" )
+39:$PY scripts/load_uat_1c.py --inn "$D/realinn.json"
 #!/bin/bash
 # То же, что scripts/pull_uat_1c.sh, но на самом офисном сервере: 1С читается напрямую (без ssh), запись только в локальную базу.
 # Запуск из cron раз в 30 минут (теневой режим и далее). Только чтение 1С.
@@ -14,6 +18,8 @@ $PY scripts/load_uat_1c.py --numbers > "$D/nums.json"
 $PY scripts/load_uat_1c.py --exreq > "$D/exreq.json"
 ( cd $SR && $PY onec_realizations.py < "$D/nums.json" > "$D/real.json" )
 ( cd $SR && $PY onec_executors.py < "$D/exreq.json" > "$D/ex.json" )
+$PY scripts/load_uat_1c.py --inreq > "$D/inreq.json"
+( cd $SR && $PY onec_realizations_by_inn.py < "$D/inreq.json" > "$D/realinn.json" )
 cur=$SINCE; i=0
 while [[ ! "$cur" > "$TODAY" ]]; do
   nxt=$(date -d "$cur + 6 days" +%F); [[ "$nxt" > "$TODAY" ]] && nxt=$TODAY
@@ -34,4 +40,5 @@ json.load(open(d + "/real.json")); json.load(open(d + "/ex.json"))
 PY
 $PY scripts/load_uat_1c.py --real "$D/real.json" --inc "$D/inc.json" --until "$TODAY"
 $PY scripts/load_uat_1c.py --ex "$D/ex.json"
+$PY scripts/load_uat_1c.py --inn "$D/realinn.json"
 echo "готово $(date -Is): поступления $SINCE..$TODAY"
