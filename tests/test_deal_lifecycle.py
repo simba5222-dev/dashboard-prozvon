@@ -54,7 +54,8 @@ def world(tmp_path, monkeypatch):
     fake.add_deal("D1", 66877, customs={
         "custom-77": "СПб, пр-кт Славы", "custom-83": 3500.0, "custom-84": ["СК Техноресурс"], "custom-98": 1130931, "custom-99": 2750.0,
         "custom-102": ["СК Техноресурс"], "custom-103": ["БН"], "custom-11914": ["БН с НДС"], "custom-16356": INN, "custom-16357": "7810937348",
-        "custom-27801": 60, "custom-27802": ["Час"], "custom-11912": "2026-11-16T00:00:00.000+03:00", "custom-11913": "2026-11-22T00:00:00.000+03:00"},
+        "custom-27801": 60, "custom-27802": ["Час"], "custom-11912": "2026-11-16T00:00:00.000+03:00", "custom-11913": "2026-11-22T00:00:00.000+03:00",
+        "custom-478": "16.11.2026 / 8 / 8", "custom-479": "22.11.2026 / 8 / 8"},
         rel={"stage": STAGE_WORK, "status": "67", "company": "C1", "responsible": "U1", "source": "S1", "stage-category": "19", "transport-type": "2"},
         description="ИНН З: " + INN + "<br>Ц наша: 3500<br>Адрес объекта: СПб, пр-кт Славы<br>Начало работ: 16.11.2026")
     fake.link("performers", "D1", {"type": "users", "id": "U1", "attributes": {}})
@@ -198,6 +199,7 @@ def test_debt_and_surplus_chain_two_periods(world, monkeypatch):
     close_period(w)
     child = w.conn.execute("SELECT child_deal_id FROM period_closings WHERE deal_id='D1'").fetchone()[0]
     w.fake.deals[child]["attributes"]["customs"]["custom-11379"] = 40       # 40 × 3 500 = 140 000, оплачено 290 000
+    w.fake.deals[child]["attributes"]["customs"]["custom-478"] = "23.11.2026 / 8 / 8"
     w.fake.link("documents", child, {"attributes": {"name": "Рапорт 23-29.11.pdf", "download-link": "http://crm/rapport2", "created-at": "2026-11-29T10:00:00"}})
     set_stage(w, child, STAGE_CLOSED)
     out = pc.process(w.conn, w.s, w.fake, child)
@@ -536,3 +538,11 @@ def test_undo_allocation_refused_after_period_close_carried_part(world):
     with pytest.raises(pu._UserError, match="перенесена в другую сделку"):
         pu._undo(w.s, "P1", {})
     assert (executed_on(w, "D1"), sum(1 for _ in w.fake.payments)) == before
+
+
+
+def test_closing_without_monitoring_is_rejected(world):
+    cu = world.fake.deals["D1"]["attributes"]["customs"]
+    cu.pop("custom-478"); cu.pop("custom-479")
+    out, _ = close_period(world)
+    assert "Мониторинге" in out and "возвращена" in out and "заполните «Мониторинг»" in out.lower().replace("З", "з", 1) or "аполните «Мониторинг»" in out

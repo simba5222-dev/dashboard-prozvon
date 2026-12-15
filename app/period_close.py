@@ -326,8 +326,17 @@ def process(conn: sqlite3.Connection, s: Any, client: Any, deal_id: str, *, noti
         except Exception:  # noqa: BLE001
             logger.info("период: транспорт сделки %s не прочитан", deal_id)
         docs = client.get(f"deals/{deal_id}/documents").get("data") or []
-        if getattr(s, "period_upd_auto", False) and pick_report(docs) is None:
-            return reject_closing(conn, s, client, deal, deal_id, stage_id, no_report_reason_text(docs), notify, who="система")
+        if getattr(s, "period_upd_auto", False):
+            from app.upd_request import monitoring_days
+            problems, fixes = [], []
+            if pick_report(docs) is None:
+                problems.append(no_report_reason_text(docs))
+                fixes.append("прикрепите рапорт во вкладку «Файлы»")
+            if not monitoring_days(cu):      # решение владельца 15.12.2026: период УПД берётся из «Мониторинга», без записей закрывать нельзя
+                problems.append("в «Мониторинге» нет записей о днях работы")
+                fixes.append("заполните «Мониторинг» (дата и часы по каждому рабочему дню)")
+            if problems:
+                return reject_closing(conn, s, client, deal, deal_id, stage_id, "; ".join(problems), notify, who="система", fix=" и ".join(fixes))
         upd = "рапорт найден" if pick_report(docs) else "рапорта во вкладке «Файлы» нет"
         if getattr(s, "period_upd_auto", False):
             upd = _send_upd(conn, s, deal_id, upd)
@@ -354,14 +363,15 @@ def process(conn: sqlite3.Connection, s: Any, client: Any, deal_id: str, *, noti
                 conn.execute("UPDATE period_closings SET status='done', transfer=? WHERE deal_id=? AND stage_id=?", ("; ".join(done)[:500], str(deal_id), stage_id))
                 conn.commit()
             text = final_text(deal, stage_id, f, company, transports, done, upd + ("" if not getattr(s, "period_upd_auto", False) else ""))
-        if notify:
-            notify(text)
+        sent = None
         if live and getattr(s, "period_notify_manager", True):
             try:
                 from app.invoice_request import send_to_manager
-                send_to_manager(conn, s, client, deal, text)
+                sent = send_to_manager(conn, s, client, deal, text)
             except Exception:  # noqa: BLE001
                 logger.exception("период: сообщение менеджеру")
+        if notify and not _same_as_owner(s, sent):     # владелец-он-же-менеджер: одно сообщение, не два
+            notify(text)
         return text
     except Exception as e:  # noqa: BLE001 — не знаем, что успело: не повторяем вслепую, зовём человека
         logger.exception("период: сделка %s не обработана", deal_id)
@@ -763,7 +773,7 @@ def manager_line(client: Any, deal: dict[str, Any]) -> str:
 
 
 def reject_closing(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str, Any], deal_id: str, stage_id: str, reason: str,
-                   notify: Any = None, *, who: str = "система") -> str:
+                   notify: Any = None, *, who: str = "система", fix: str = "прикрепите рапорт во вкладку «Файлы»") -> str:
     """Закрытие не может быть принято (рапорта нет): ничего ещё не делали, поэтому только возвращаем этап и пишем менеджеру."""
     ok, stage_name, note = revert_stage(client, s, deal_id)
     number = (deal.get("attributes") or {}).get("number") or deal_id
@@ -772,10 +782,10 @@ def reject_closing(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str
     conn.commit()
     if ok:
         text = (f"⛔ Сделка №{number} возвращена на этап «{stage_name}»: {reason}.\n{manager_line(client, deal)}"
-                f"Прикрепите рапорт во вкладку «Файлы» и снова переведите сделку на «{STAGE_NAMES.get(stage_id, stage_id)}».\n{DEAL_URL.format(deal_id)}")
+                f"{fix[:1].upper()}{fix[1:]} и снова переведите сделку на «{STAGE_NAMES.get(stage_id, stage_id)}».\n{DEAL_URL.format(deal_id)}")
     else:
         text = (f"⛔ По сделке №{number} {reason}, но вернуть этап «{stage_name}» не удалось: {note}.\n{manager_line(client, deal)}"
-                f"Верните этап вручную и прикрепите рапорт.\n{DEAL_URL.format(deal_id)}")
+                f"Верните этап вручную и {fix}.\n{DEAL_URL.format(deal_id)}")
     sent = _tell_manager(conn, s, client, deal, text)
     if notify and not _same_as_owner(s, sent):
         notify(text)
