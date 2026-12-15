@@ -276,7 +276,7 @@ def parse_ref(ref: str) -> str | None:
 
 def load_deal(cl: SynergyClient, conn, deal_id: str) -> dict:
     """Читает сделку и сохраняет в uat_deals; новым сделкам ставит долю 1,00 ответственному и 0,00 соисполнителям."""
-    r = cl.get(f"deals/{deal_id}", include="company,responsible")
+    r = cl.get(f"deals/{deal_id}", include="company,responsible,stage")
     d = r.get("data") or {}
     a = d.get("attributes") or {}
     cu = a.get("customs") or {}
