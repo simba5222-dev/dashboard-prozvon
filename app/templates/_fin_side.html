@@ -1,8 +1,10 @@
 {# Единое левое меню финансового дашборда (15.12.2026): те же цвета и группы, что у основного дашборда на nip.io.
    Подключается одной строкой {% include "_fin_side.html" %} сразу после <body> на каждой странице /payments и /uat-test. #}
 <style>
-body.has-fside{padding-left:236px}
-#fside{position:fixed;left:0;top:0;bottom:0;width:236px;background:#10222c;color:#c7d6dd;overflow-y:auto;z-index:60;padding:16px 12px;box-sizing:border-box;font-family:inherit}
+body.has-fside{padding-left:216px;transition:padding .15s}
+body.has-fside.fside-collapsed{padding-left:0}
+body.has-fside.fside-collapsed .nav{padding-left:104px}
+#fside{position:fixed;left:0;top:0;bottom:0;width:216px;background:#10222c;color:#c7d6dd;overflow-y:auto;z-index:60;padding:16px 12px;box-sizing:border-box;font-family:inherit}
 #fside .brand{display:flex;align-items:center;gap:8px;padding:2px 8px 16px;color:#fff;font-weight:700;letter-spacing:.04em;text-decoration:none;font-size:15px}
 #fside .brand i{display:inline-block;width:22px;height:22px;border-radius:5px;background:#2a9db1}
 #fside .grp{margin:14px 0 0;padding-top:12px;border-top:1px solid #1d3441}
@@ -12,18 +14,24 @@ body.has-fside{padding-left:236px}
 #fside a.item:hover{background:#17303c;color:#fff}
 #fside a.item.now{background:#1f7f8f;color:#fff;font-weight:600}
 #fside a.item.ext::after{content:" ↗";opacity:.6}
-#fside-btn{display:none;position:fixed;left:8px;top:8px;z-index:70;background:#10222c;color:#fff;border:0;border-radius:8px;padding:7px 11px;font-size:14px;cursor:pointer}
+#fside .fold{display:block;margin:14px 0 0;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:#7d95a1;font-size:13.5px;cursor:pointer;text-align:left;width:100%}
+#fside .fold:hover{background:#17303c;color:#fff}
+body.fside-collapsed #fside{transform:translateX(-100%);box-shadow:none}
+#fside{transition:transform .15s}
+#fside-btn{display:none;position:fixed;left:8px;top:10px;z-index:70;background:#10222c;color:#fff;border:0;border-radius:8px;padding:7px 11px;font-size:14px;cursor:pointer}
+body.fside-collapsed #fside-btn{display:block}
 @media (max-width:1100px){
   body.has-fside{padding-left:0}
-  #fside{transform:translateX(-100%);transition:transform .2s;box-shadow:2px 0 14px rgba(0,0,0,.3)}
-  body.fside-open #fside{transform:none}
+  body.has-fside:not(.fside-collapsed) #fside{box-shadow:2px 0 14px rgba(0,0,0,.3)}
   #fside-btn{display:block}
+  body:not(.fside-collapsed) #fside-btn{display:none}
 }
 body.has-fside .sections{display:none}
 @media print{ #fside,#fside-btn{display:none} body.has-fside{padding-left:0} }
 </style>
 <button id="fside-btn" type="button" aria-label="Меню">☰ Меню</button>
 <aside id="fside">
+  <button class="fold" type="button" id="fside-fold">‹ Свернуть меню</button>
   <a class="brand" href="{{ base }}/payments"><i></i>ТЕХНОРЕСУРС</a>
   <div class="grp" data-realm="payments"><b>Деньги</b>
     <a class="item" data-p="/payments" data-exact="1" href="{{ base }}/payments">Платежи</a>
@@ -48,8 +56,13 @@ body.has-fside .sections{display:none}
     if (hit && p.length > bestLen) { best = a; bestLen = p.length; }
   });
   if (best) best.classList.add("now");
-  document.getElementById("fside-btn").onclick = function () { document.body.classList.toggle("fside-open"); };
-  document.getElementById("fside").addEventListener("click", function (e) { if (e.target.closest("a")) document.body.classList.remove("fside-open"); });
+  var saved = null; try { saved = localStorage.getItem("finSide"); } catch (e) {}
+  var collapsed = saved ? saved === "0" : window.innerWidth < 1700;      // по умолчанию на узких экранах меню свёрнуто
+  function setCollapsed(v) { document.body.classList.toggle("fside-collapsed", v); try { localStorage.setItem("finSide", v ? "0" : "1"); } catch (e) {} }
+  document.body.classList.toggle("fside-collapsed", collapsed);
+  document.getElementById("fside-btn").onclick = function () { setCollapsed(false); };
+  document.getElementById("fside-fold").onclick = function () { setCollapsed(true); };
+  document.getElementById("fside").addEventListener("click", function (e) { if (e.target.closest("a") && window.innerWidth < 1100) document.body.classList.add("fside-collapsed"); });
   // разделы, куда у человека нет доступа, скрываем (проверка по сессии; нет ответа — показываем всё)
   fetch(base + "/login/me", {credentials: "same-origin"}).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
     if (!j || !j.realms) return;
