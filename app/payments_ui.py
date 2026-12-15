@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 
@@ -108,6 +108,10 @@ CREATE TABLE IF NOT EXISTS pay_allocations (
     deal_id TEXT, deal_number INTEGER, amount REAL, orig_amount REAL, new_payment_id TEXT, note TEXT, undone INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS pay_flags (payment_id TEXT PRIMARY KEY, note TEXT, user TEXT, ts TEXT);
 CREATE TABLE IF NOT EXISTS pay_busy (payment_id TEXT PRIMARY KEY, ts REAL NOT NULL);
+-- «Прочие» вручную (15.12.2026): платёж не относится к нашим сделкам (другое подразделение). state: other — убран из общего списка,
+-- restored — помощник вернул, правило его заново не берёт. rule_id — какое правило перенесло (пусто — вручную).
+CREATE TABLE IF NOT EXISTS pay_other (payment_id TEXT PRIMARY KEY, state TEXT NOT NULL, rule_id INTEGER, user TEXT, ts TEXT);
+CREATE TABLE IF NOT EXISTS pay_other_rules (id INTEGER PRIMARY KEY AUTOINCREMENT, inn TEXT DEFAULT '', name TEXT DEFAULT '', active INTEGER NOT NULL DEFAULT 1, user TEXT, ts TEXT);
 CREATE TABLE IF NOT EXISTS inv_cache (
     id TEXT PRIMARY KEY, number TEXT, issued TEXT, amount REAL, balance REAL, status TEXT, payer_id TEXT, payer_name TEXT, payer_inn TEXT,
     deal_id TEXT, deal_number INTEGER, deal_name TEXT, manager TEXT, purpose TEXT, reason TEXT, org TEXT, updated_at TEXT);
@@ -304,6 +308,10 @@ def sync_payments(cl: SynergyClient, conn, full: bool = False) -> int:
         conn.execute("INSERT OR REPLACE INTO pay_meta VALUES ('watermark', ?)", (newest[:16] + ":00",))
     conn.execute("INSERT OR REPLACE INTO pay_meta VALUES ('synced', ?)", (str(time.time()),))
     conn.commit()
+    try:
+        apply_other_rules(conn)   # правила «Прочие» (платежи другого подразделения) — к новым приходам
+    except Exception:   # noqa: BLE001 — обновление копии из-за правил падать не должно
+        logger.exception("правила «Прочие»")
     return n
 
 
@@ -543,15 +551,16 @@ def _where(tab: str, q: str, receiver: str, status: str, since: str, until: str,
     fw, fp = _flt_sql(flt or {}, skip)
     w += fw; p += fp
     if tab == "wait":
-        w.append("direction='income' AND deal_id IS NULL AND (doc1c IS NOT NULL OR op_at >= ?) AND id NOT IN (SELECT payment_id FROM pay_flags)")
+        w.append("direction='income' AND deal_id IS NULL AND (doc1c IS NOT NULL OR op_at >= ?) AND id NOT IN (SELECT payment_id FROM pay_flags) AND id NOT IN (SELECT payment_id FROM pay_other WHERE state='other')")
         p.append(RECENT_FROM)
     elif tab == "clarify":
         w.append("id IN (SELECT payment_id FROM pay_flags)")
     elif tab == "done":
         w.append("direction='income' AND deal_id IS NOT NULL")
     elif tab == "other":   # всё, что не вошло в три вкладки выше: расходы и старые приходы без сделки (без документа 1С, до ноября 2026)
-        w.append("id NOT IN (SELECT payment_id FROM pay_flags) AND NOT (direction='income' AND deal_id IS NOT NULL) "
-                 "AND NOT (direction='income' AND deal_id IS NULL AND (doc1c IS NOT NULL OR op_at >= ?))")
+        w.append("((id NOT IN (SELECT payment_id FROM pay_flags) AND NOT (direction='income' AND deal_id IS NOT NULL) "
+                 "AND NOT (direction='income' AND deal_id IS NULL AND (doc1c IS NOT NULL OR op_at >= ?))) "
+                 "OR (deal_id IS NULL AND id IN (SELECT payment_id FROM pay_other WHERE state='other')))")
         p.append(RECENT_FROM)
     if q:
         like = f"%{q.strip().lower()}%"
@@ -627,12 +636,14 @@ def api_list(request: Request, tab: str = "wait", q: str = "", receiver: str = "
         tw, tp = _where(t, "", "", "", "", "")
         counts[t] = _one(conn, f"SELECT COUNT(*) FROM pay_cache WHERE {tw}", tp)[0]
     flags = {r["payment_id"]: dict(r) for r in conn.execute("SELECT * FROM pay_flags")}
+    others = {r["payment_id"]: dict(r) for r in conn.execute("SELECT * FROM pay_other WHERE state='other'")}
     last = {r["payment_id"]: r["grp"] for r in conn.execute("SELECT payment_id, grp FROM pay_allocations WHERE action='allocate' AND undone=0 ORDER BY id")}
     recv = [r[0] for r in conn.execute("SELECT DISTINCT receiver_name FROM pay_cache WHERE receiver_name IS NOT NULL ORDER BY 1")]
     out = []
     for r in rows:
         d = dict(r)
         d["flag"] = flags.get(d["id"])
+        d["other"] = others.get(d["id"])
         d["can_undo"] = d["id"] in last
         hint = re.search(r"ПОДСКАЗКА ПО СДЕЛКЕ[^:]*:\s*(.*)$", d["description"] or "")
         d["hint"] = hint.group(1) if hint else ""
@@ -1128,6 +1139,101 @@ async def api_allocate(request: Request, pid: str):
 async def api_undo(request: Request, pid: str):
     body = await request.json()
     return await _run(request, lambda: _undo(request.app.state.settings, pid, body))
+
+
+def _rule_hit(rule, pay) -> bool:
+    inn = re.sub(r"\D", "", str(rule["inn"] or ""))
+    if inn:
+        return re.sub(r"\D", "", str(pay["payer_inn"] or "")) == inn
+    nm = (rule["name"] or "").strip().lower()
+    return bool(nm) and (pay["payer_name"] or "").strip().lower() == nm
+
+
+def apply_other_rules(conn, rule_id: int | None = None) -> int:
+    """Перенести в «Прочие» неразнесённые приходы, подходящие под действующие правила (после обновления копии и при создании правила).
+    Платёж, который помощник вернул (state=restored), правило заново не берёт. Возвращает, сколько перенесено."""
+    q = "SELECT * FROM pay_other_rules WHERE active=1" + (" AND id=?" if rule_id else "")
+    rules = conn.execute(q, (rule_id,) if rule_id else ()).fetchall()
+    if not rules:
+        return 0
+    cand = conn.execute("SELECT id, payer_name, payer_inn FROM pay_cache WHERE direction='income' AND deal_id IS NULL "
+                        "AND id NOT IN (SELECT payment_id FROM pay_other)").fetchall()
+    n = 0
+    for pay in cand:
+        for r in rules:
+            if _rule_hit(r, pay):
+                conn.execute("INSERT OR IGNORE INTO pay_other (payment_id, state, rule_id, user, ts) VALUES (?,?,?,?,?)",
+                             (pay["id"], "other", r["id"], "правило", _now()))
+                conn.execute("DELETE FROM pay_flags WHERE payment_id=?", (pay["id"],))
+                n += 1
+                break
+    conn.commit()
+    return n
+
+
+@router.post("/payments/api/{pid}/other")
+async def api_other(request: Request, pid: str):
+    """Платёж — в «Прочие». С rule=true заводится правило «все платежи от этого плательщика — в Прочие» и применяется к уже имеющимся."""
+    body = await request.json()
+    conn = _db(request.app.state.settings)
+    user = str(body.get("user") or "")[:60] or "не указано"
+    pay = _one(conn, "SELECT id, direction, deal_id, payer_name, payer_inn FROM pay_cache WHERE id=?", (pid,))
+    if not pay:
+        raise HTTPException(404, "платёж не найден")
+    if pay["deal_id"]:
+        return JSONResponse({"error": "Платёж уже привязан к сделке: сначала отмените разноску."}, status_code=400)
+    conn.execute("INSERT OR REPLACE INTO pay_other (payment_id, state, rule_id, user, ts) VALUES (?,?,?,?,?)", (pid, "other", None, user, _now()))
+    conn.execute("DELETE FROM pay_flags WHERE payment_id=?", (pid,))
+    conn.commit()
+    out = {"ok": True, "moved": 1, "rule_id": None}
+    if body.get("rule"):
+        inn = re.sub(r"\D", "", str(pay["payer_inn"] or ""))
+        name = (pay["payer_name"] or "").strip()
+        if not inn and not name:
+            return JSONResponse({"error": "У платежа нет ни ИНН, ни названия плательщика: правило создать нельзя (платёж перенесён).", "moved": 1}, status_code=400)
+        same = (_one(conn, "SELECT id FROM pay_other_rules WHERE active=1 AND inn=?", (inn,)) if inn
+                else _one(conn, "SELECT id FROM pay_other_rules WHERE active=1 AND inn='' AND lower(name)=lower(?)", (name,)))
+        rid = same[0] if same else conn.execute("INSERT INTO pay_other_rules (inn, name, active, user, ts) VALUES (?,?,1,?,?)",
+                                                (inn, name, user, _now())).lastrowid
+        conn.execute("UPDATE pay_other SET rule_id=? WHERE payment_id=?", (rid, pid))   # сам платёж тоже числится за правилом
+        conn.commit()
+        out["rule_id"] = rid
+        out["moved"] = 1 + apply_other_rules(conn, rid)
+    return out
+
+
+@router.post("/payments/api/{pid}/other/clear")
+async def api_other_clear(request: Request, pid: str):
+    """Вернуть платёж из «Прочие» в общий список. Правило его заново не берёт."""
+    body = await request.json()
+    conn = _db(request.app.state.settings)
+    conn.execute("INSERT OR REPLACE INTO pay_other (payment_id, state, rule_id, user, ts) VALUES (?,?,?,?,?)",
+                 (pid, "restored", None, str(body.get("user") or "")[:60] or "не указано", _now()))
+    conn.commit()
+    return {"ok": True}
+
+
+@router.get("/payments/api/other-rules")
+def api_other_rules(request: Request):
+    conn = _db(request.app.state.settings)
+    rows = conn.execute("SELECT r.*, (SELECT COUNT(*) FROM pay_other o WHERE o.rule_id=r.id AND o.state='other') AS moved "
+                        "FROM pay_other_rules r WHERE r.active=1 ORDER BY r.id DESC").fetchall()
+    return {"rules": [dict(r) for r in rows]}
+
+
+@router.post("/payments/api/other-rules/{rid}/cancel")
+async def api_other_rule_cancel(request: Request, rid: int):
+    """Отменить правило. restore=true — платежи, которые оно перенесло, вернуть в общий список."""
+    body = await request.json()
+    conn = _db(request.app.state.settings)
+    conn.execute("UPDATE pay_other_rules SET active=0 WHERE id=?", (rid,))
+    back = 0
+    if body.get("restore"):
+        back = conn.execute("DELETE FROM pay_other WHERE rule_id=? AND state='other'", (rid,)).rowcount
+    else:
+        conn.execute("UPDATE pay_other SET rule_id=NULL, user=COALESCE(user,'правило') WHERE rule_id=? AND state='other'", (rid,))
+    conn.commit()
+    return {"ok": True, "returned": back}
 
 
 @router.post("/payments/api/{pid}/flag")

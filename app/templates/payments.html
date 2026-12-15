@@ -24,7 +24,7 @@
       <button class="view on" data-tab="wait">Ждут разноски<span class="n" id="n-wait">0</span></button>
       <button class="view" data-tab="clarify">Нужно уточнить<span class="n" id="n-clarify">0</span></button>
       <button class="view" data-tab="done">Разнесённые<span class="n" id="n-done">0</span></button>
-      <button class="view" data-tab="other" title="Расходы и старые приходы без сделки (до ноября 2026, без документа 1С)">Прочие<span class="n" id="n-other">0</span></button>
+      <button class="view" data-tab="other" title="Расходы, старые приходы и платежи, которые помощники перенесли сюда: не наши сделки (другое подразделение)">Прочие<span class="n" id="n-other">0</span></button>
       <button class="view" data-tab="all">Все платежи<span class="n" id="n-all">0</span></button>
     </div>
     <button class="ftoggle" id="ftoggle"><span>Фильтры</span>
@@ -34,6 +34,7 @@
       <input id="q" placeholder="Поиск: клиент, ИНН, сумма, номер счёта 1С, назначение…" autocomplete="off">
       <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><line x1="16" y1="16" x2="21" y2="21"/></svg>
     </div>
+    <button class="btn ghost" id="rules-btn" style="display:none" title="Правила: платежи от этих плательщиков сразу попадают в «Прочие»">Правила «Прочие»</button>
     <button class="btn ghost" id="r1c" title="Подтянуть из 1С свежие счета и платежи прямо сейчас (обычно они приходят раз в 10–30 минут)">⟳ Обновить из 1С</button><span class="sync" id="sync"></span>
   </div>
   <div class="filters" id="filters">
@@ -112,6 +113,7 @@ async function load(append) {
   document.querySelector('[data-tab="clarify"]').classList.toggle("attn", j.counts.clarify > 0);
   const sel = $("#f-recv"); if (sel.options.length <= 1) j.receivers.forEach(r => sel.add(new Option(r, r)));
   $("#sync").textContent = j.synced_ago == null ? "" : "Данные Synergy обновлены " + (j.synced_ago < 60 ? "только что" : Math.round(j.synced_ago / 60) + " мин назад");
+  $("#rules-btn").style.display = S.tab === "other" ? "" : "none";
   render();
 }
 function render() {
@@ -134,7 +136,8 @@ function render() {
     const status = r.status === "executed" ? '<span class="chip ok">Проведен</span>' : '<span class="chip no">Не проведен</span>';
     const action = r.deal_id
       ? (r.can_undo ? '<button class="link-btn sec" data-act="undo">Отменить разноску</button>' : "")
-      : (r.direction === "income" ? '<button class="link-btn" data-act="open">Привязать</button>' : "");
+      : (r.other ? '<button class="link-btn sec" data-act="unother">Вернуть в список</button>'
+        : r.direction === "income" ? '<button class="link-btn" data-act="open">Привязать</button><button class="link-btn sec" style="margin-top:6px;display:block" data-act="other" title="Не наша сделка (другое подразделение): убрать из общего списка">Прочие</button>' : "");
     tr.innerHTML = `<td class="chk"><input type="checkbox"></td>
       <td class="kebab"><button class="kb" data-act="menu">⋮</button></td>
       <td class="when">${fdt(r.op_at)}</td>
@@ -155,13 +158,16 @@ $("#rows").addEventListener("click", e => {
   if (!b) { if (r && !r.deal_id && r.direction === "income" && !e.target.closest("input,.kebab,a")) openDrawer(id); return; }
   if (b.dataset.act === "open") openDrawer(id);
   else if (b.dataset.act === "undo") undoAlloc(id);
+  else if (b.dataset.act === "other") moveOther(id);
+  else if (b.dataset.act === "unother") restoreOther(id);
   else if (b.dataset.act === "menu") {
     const td = b.parentElement; const m = document.createElement("div"); m.className = "menu";
-    m.innerHTML = (r.deal_id ? "" : '<button data-m="open">Привязать к сделке</button><button data-m="flag">Не нашёл сделку…</button>')
+    m.innerHTML = (r.deal_id ? "" : '<button data-m="open">Привязать к сделке</button><button data-m="flag">Не нашёл сделку…</button>' + (r.direction === "income" && !r.other ? '<button data-m="other">Перенести в «Прочие»…</button>' : ""))
+      + (r.other ? '<button data-m="unother">Вернуть из «Прочие» в список</button>' : "")
       + (r.flag ? '<button data-m="unflag">Убрать пометку «Нужно уточнить»</button>' : "")
       + (r.can_undo ? '<button data-m="undo">Отменить разноску</button>' : "")
       + (r.deal_id && !r.can_undo ? '<button disabled style="color:#9aa3ad">Платёж уже привязан к сделке</button>' : "");
-    m.onclick = ev => { const k = ev.target.dataset.m; closeMenus(); if (k === "open") openDrawer(id); if (k === "flag") openDrawer(id, true); if (k === "undo") undoAlloc(id); if (k === "unflag") unflag(id); };
+    m.onclick = ev => { const k = ev.target.dataset.m; closeMenus(); if (k === "open") openDrawer(id); if (k === "flag") openDrawer(id, true); if (k === "undo") undoAlloc(id); if (k === "unflag") unflag(id); if (k === "other") moveOther(id); if (k === "unother") restoreOther(id); };
     td.appendChild(m);
     e.stopPropagation();
   }
@@ -379,6 +385,52 @@ async function undoAlloc(id) {
   $("#no").onclick = closeModal;
   $("#ok").onclick = async () => { try { await jpost(api(`/${id}/undo`), {user:user()}); closeModal(); toast("Разноска отменена"); load(); } catch (e) { closeModal(); toast(e.message, true); } };
 }
+
+/* ───── «Прочие»: платежи не наших сделок (другое подразделение) ───── */
+function modal(html) {
+  const m = document.createElement("div"); m.style.cssText = "position:fixed;inset:0;background:rgba(15,25,40,.45);z-index:200;display:flex;align-items:center;justify-content:center;padding:16px";
+  m.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:560px;width:100%;max-height:86vh;overflow:auto;padding:22px 24px;box-shadow:0 12px 40px rgba(0,0,0,.25)">' + html + '</div>';
+  m.addEventListener("click", e => { if (e.target === m) m.remove(); });
+  document.body.appendChild(m); return m;
+}
+function moveOther(id) {
+  if (!askUser()) { toast("Укажите имя — оно нужно для журнала", true); return; }
+  const r = S.rows.find(x => x.id === id); if (!r) return;
+  const who = r.payer_name || "плательщик не указан";
+  const canRule = !!(r.payer_inn || r.payer_name);
+  const m = modal(`<h3 style="margin:0 0 8px">Перенести в «Прочие»?</h3>
+    <div style="color:#4a5563;font-size:14px;margin-bottom:12px">${rub(r.amount)} от <b>${esc(who)}</b>${r.payer_inn ? " (ИНН " + esc(r.payer_inn) + ")" : ""}. Платёж пропадёт из «Ждут разноски» и будет в разделе «Прочие» — там его можно вернуть.</div>
+    ${canRule ? `<label style="display:flex;gap:8px;align-items:flex-start;font-size:14px;margin-bottom:14px"><input type="checkbox" id="o-rule" style="margin-top:3px"><span>Всегда переносить платежи от «${esc(who)}» в «Прочие» (правило). Применится и к тем, что уже есть в списке. Правило можно отменить в разделе «Прочие».</span></label>` : ""}
+    <div class="btns" style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" id="o-no">Отмена</button><button class="btn" id="o-ok">Перенести</button></div>`);
+  m.querySelector("#o-no").onclick = () => m.remove();
+  m.querySelector("#o-ok").onclick = async () => {
+    m.querySelector("#o-ok").disabled = true;
+    try {
+      const j = await jpost(api(`/${id}/other`), {user: user(), rule: !!(m.querySelector("#o-rule") && m.querySelector("#o-rule").checked)});
+      m.remove(); toast(j.rule_id ? `Правило создано. Перенесено в «Прочие»: ${j.moved}` : "Платёж перенесён в «Прочие»"); delete CACHE[cacheKey()]; load();
+    } catch (e) { toast(e.message, true); m.querySelector("#o-ok").disabled = false; }
+  };
+}
+async function restoreOther(id) {
+  if (!askUser()) { toast("Укажите имя — оно нужно для журнала", true); return; }
+  try { await jpost(api(`/${id}/other/clear`), {user: user()}); toast("Платёж возвращён в общий список"); delete CACHE[cacheKey()]; load(); } catch (e) { toast(e.message, true); }
+}
+async function showRules() {
+  let j; try { j = await jget(api("/other-rules")); } catch (e) { toast(e.message, true); return; }
+  const rows = j.rules.length ? j.rules.map(r => `<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;border:1px solid #e3e7ee;border-radius:10px;padding:10px 12px;margin-bottom:8px">
+      <div><b>${esc(r.name || "ИНН " + r.inn)}</b>${r.inn && r.name ? "" : ""}<div style="font-size:12.5px;color:#6b7480">${r.inn ? "ИНН " + esc(r.inn) + " · " : ""}создал ${esc(r.user || "—")}, ${esc((r.ts || "").slice(0, 10))} · перенесено платежей: ${r.moved}</div></div>
+      <button class="btn warn" data-rid="${r.id}" data-moved="${r.moved}">Отменить</button></div>`).join("")
+    : '<div style="color:#6b7480">Правил нет. Правило создаётся при переносе платежа в «Прочие» — отметьте «Всегда переносить платежи от …».</div>';
+  const m = modal(`<h3 style="margin:0 0 6px">Правила «Прочие»</h3><div style="color:#4a5563;font-size:14px;margin-bottom:12px">Платежи от этих плательщиков сразу попадают в «Прочие».</div>${rows}
+    <div style="text-align:right;margin-top:10px"><button class="btn ghost" id="r-close">Закрыть</button></div>`);
+  m.querySelector("#r-close").onclick = () => m.remove();
+  m.querySelectorAll("[data-rid]").forEach(b => b.onclick = async () => {
+    const n = +b.dataset.moved;
+    const restore = n > 0 ? confirm(`Отменить правило. Вернуть ${n} платежей, которые оно перенесло, в «Ждут разноски»?\n\nОК — вернуть, Отмена — оставить их в «Прочие».`) : false;
+    try { await jpost(api(`/other-rules/${b.dataset.rid}/cancel`), {restore, user: user()}); toast("Правило отменено"); m.remove(); delete CACHE[cacheKey()]; load(); } catch (e) { toast(e.message, true); }
+  });
+}
+$("#rules-btn").onclick = showRules;
 async function unflag(id) { try { await jpost(api(`/${id}/flag`), {clear:true}); load(); } catch (e) { toast(e.message, true); } }
 
 /* ───── управление списком ───── */

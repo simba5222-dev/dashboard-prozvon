@@ -64,6 +64,8 @@ def main() -> int:
             continue
         if conn.execute("SELECT 1 FROM pay_flags WHERE payment_id = ?", (pay["id"],)).fetchone():
             continue   # человек отметил «нужно уточнить» — не трогаем
+        if conn.execute("SELECT 1 FROM pay_other WHERE payment_id = ? AND state = 'other'", (pay["id"],)).fetchone():
+            continue   # помощник перенёс в «Прочие» (другое подразделение) — автоматика не трогает
         try:
             r = pa.plan(conn, cl, pay)
         except Exception as e:  # noqa: BLE001
