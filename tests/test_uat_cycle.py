@@ -80,6 +80,12 @@ def rate(env, mid, grp="М-СПБ", pct=30):
     assert api(env, "post", "register", json={"kind": "mgr", "manager_id": mid, "grp": grp, "rate": pct, "start": "2026-01-01", "who": "Ф"}).json()["ok"]
 
 
+def confirm(env, did="90001", kinds=("closing", "paid", "exec")):
+    """Помощник подтвердил закрывающие, оплату и документы исполнителя."""
+    for k in kinds:
+        assert api(env, "post", "check", json={"deal_id": did, "kind": k, "status": "yes", "who": "Помощник"}).json()["ok"]
+
+
 def payment(env, deal_id, amount, n=[100]):
     n[0] += 1
     env.conn.execute("INSERT INTO pay_cache (id, number, op_at, amount, direction, status, deal_id, doc1c) VALUES (?,?,?,?,?,?,?,?)",
@@ -102,7 +108,7 @@ def test_full_cycle_happy_path(env):
     rate(env, "12", pct=25)
     r = row(env)
     assert not r["errors"] and r["delta"] > 0
-    assert r["status"] == "carry" and set(r["reasons"]) == {"нет оплаты от заказчика", "нет реализации"}
+    assert r["status"] == "carry" and {"нет оплаты от заказчика", "нет реализации"} <= set(r["reasons"])
     # 4. финансист делит доли с основанием
     assert api(env, "post", "shares", json={"deal_id": "90001", "who": "Ф", "why": "вели вдвоём",
                                             "shares": [{"manager_id": "11", "share": 0.6}, {"manager_id": "12", "share": 0.4}]}).json()["ok"]
@@ -116,6 +122,8 @@ def test_full_cycle_happy_path(env):
     payment(env, "90001", 50000.0)
     assert row(env)["status"] == "carry" and "оплата неполная" in row(env)["reasons"]
     payment(env, "90001", 50000.0)
+    assert row(env)["status"] == "carry" and any("не подтверждено помощником" in x for x in row(env)["reasons"])     # деньги и реализация есть, но помощник ещё не сказал «да»
+    confirm(env)
     r = row(env)
     assert r["status"] == "review" and not r["reasons"]
     # 7. финансист проверяет → к выплате; подтверждает ведомости обоих менеджеров
@@ -181,6 +189,7 @@ def ready_and_reviewed(env):
     env.crm.deals["90001"]["attributes"]["customs"]["custom-26749"] = "СКБП-777"
     load(env)
     payment(env, "90001", 100000.0)
+    confirm(env)
     assert api(env, "post", "review", json={"deal_id": "90001", "status": "ok", "who": "Финансист"}).json()["ok"]
     assert row(env)["status"] == "payable"
 
@@ -238,6 +247,7 @@ def test_cannot_approve_blocked_or_unreviewed_and_names_required(env):
     env.crm.deals["90001"]["attributes"]["customs"]["custom-26749"] = "СКБП-777"
     load(env)
     payment(env, "90001", 100000.0)
+    confirm(env)
     assert row(env)["status"] == "review"
     assert api(env, "post", "signoff", json={"month": M, "manager_id": "11", "who": "Ф"}).status_code == 400       # сделка не проверена
     assert api(env, "post", "review", json={"deal_id": "90001", "status": "ok", "who": ""}).status_code == 400
@@ -322,3 +332,53 @@ def test_full_cycle_done_by_finance_user_leaves_signed_journal(env):
     assert rv["who"] == "Финансовый менеджер (finance)"
     so = env.conn.execute("SELECT who FROM uat_signoff WHERE month=?", (M,)).fetchall()
     assert so and all(x["who"] == "Финансовый менеджер (finance)" for x in so)
+
+
+# ───────────────────────── 5. проверка помощников: три «да» (15.12.2026) ──────────────
+
+def ready_for_checks(env):
+    rate(env, "11", pct=30)
+    rate(env, "12", pct=25)
+    env.crm.deals["90001"]["attributes"]["customs"]["custom-26749"] = "СКБП-777"
+    load(env)
+    payment(env, "90001", 100000.0)
+
+
+def test_without_three_yes_deal_is_not_payable_even_if_finance_approved(env):
+    ready_for_checks(env)
+    assert api(env, "post", "review", json={"deal_id": "90001", "status": "ok", "who": "Финансист"}).json()["ok"]
+    r = row(env)
+    assert r["status"] == "carry" and set(r["checks"]) == {"closing", "paid", "exec"} and not r["checks_done"]
+    confirm(env, kinds=("closing", "paid"))
+    assert row(env)["status"] == "carry"                                  # двух из трёх мало
+    confirm(env, kinds=("exec",))
+    assert row(env)["status"] == "payable" and row(env)["checks_done"]
+
+
+def test_helper_no_needs_comment_and_keeps_carry_then_clear(env):
+    ready_for_checks(env)
+    confirm(env)
+    assert api(env, "post", "review", json={"deal_id": "90001", "status": "ok", "who": "Финансист"}).json()["ok"]
+    assert row(env)["status"] == "payable"
+    assert api(env, "post", "check", json={"deal_id": "90001", "kind": "exec", "status": "no", "who": "Помощник"}).status_code == 400    # «нет» без пояснения
+    assert api(env, "post", "check", json={"deal_id": "90001", "kind": "exec", "status": "no", "comment": "акт не пришёл", "who": "Помощник"}).json()["ok"]
+    r = row(env)
+    assert r["status"] == "carry" and any("помощник: нет" in x for x in r["reasons"]) and r["checks"]["exec"]["manual"]["comment"] == "акт не пришёл"
+    assert api(env, "post", "check", json={"deal_id": "90001", "kind": "exec", "status": "yes", "who": "Помощник"}).json()["ok"]
+    assert row(env)["status"] == "payable"
+
+
+def test_check_requires_name_known_deal_and_valid_input(env):
+    ready_for_checks(env)
+    assert api(env, "post", "check", json={"deal_id": "90001", "kind": "paid", "status": "yes", "who": ""}).status_code == 400
+    assert api(env, "post", "check", json={"deal_id": "90001", "kind": "zzz", "status": "yes", "who": "П"}).status_code == 400
+    assert api(env, "post", "check", json={"deal_id": "404", "kind": "paid", "status": "yes", "who": "П"}).status_code == 404
+    confirm(env)
+    assert api(env, "post", "check", json={"deal_id": "90001", "kind": "paid", "status": "clear", "who": "П"}).json()["ok"]
+    assert not row(env)["checks_done"]
+
+
+def test_auto_hints_reflect_payments_and_missing_docs(env):
+    ready_for_checks(env)
+    c = row(env)["checks"]
+    assert c["paid"]["auto"] == "ok" and c["closing"]["auto"] in ("unknown", "ok") and c["exec"]["auto"] in ("no", "unknown")

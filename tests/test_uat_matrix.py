@@ -79,11 +79,15 @@ def sh(*pairs):
     return [{"manager_id": m, "name": f"М{m}", "share": s} for m, s in pairs]
 
 
-def put_deal(conn, d, shares=(("1", 1.0),)):
+def put_deal(conn, d, shares=(("1", 1.0),), confirmed=True):
+    """confirmed: помощник уже подтвердил три пункта (15.12.2026) — иначе любая сделка «в переносе», что мешает проверять остальные правила."""
     conn.execute("INSERT OR REPLACE INTO uat_deals (deal_id, number, data, loaded_at) VALUES (?,?,?,'2026-11-29')", (d["id"], str(d["number"]), json.dumps(d, ensure_ascii=False)))
     conn.execute("DELETE FROM uat_shares WHERE deal_id=?", (d["id"],))
     for m, s in shares:
         conn.execute("INSERT INTO uat_shares (deal_id, manager_id, share) VALUES (?,?,?)", (d["id"], m, s))
+    if confirmed:
+        for k in u.CHECKS:
+            conn.execute("INSERT OR REPLACE INTO uat_checks (deal_id, kind, status, who, ts, comment, auto) VALUES (?,?,?,?,?,?,?)", (d["id"], k, "yes", "тест", "2026-10-01 10:00", "", "ok"))
     conn.commit()
 
 

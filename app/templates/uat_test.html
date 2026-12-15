@@ -86,7 +86,7 @@ details.card summary{cursor:pointer;font-weight:600}
 const BASE = "{{ base }}";
 let S = null, L = null, M = "", TAB = "home", OPEN = null, DRAW = null, EXS = null, ME = null;
 const NAV = [
- ["Работа с месяцем", [["home","Сводка месяца"],["led","Сделки месяца",1],["exd","Документы и оплаты",2],["rev","Проверка финотдела",3],["pay","Ведомость ЗП",4]]],
+ ["Работа с месяцем", [["home","Сводка месяца"],["led","Сделки месяца",1],["exd","Документы и оплаты",2],["chk","Проверка помощников",3],["rev","Проверка финотдела",4],["pay","Ведомость ЗП",5]]],
  ["Анализ", [["an","Оценка аналитика"],["cmp","Сверка с Excel"]]],
  ["Настройки", [["deals","Загрузка сделок"],["mgr","Ставки менеджеров"],["cz","Централизованные заказчики"],["tax","Налог на прибыль"]]],
  ["Справка", [["rules","Правила и допущения"],["log","Журнал изменений"]]]];
@@ -120,10 +120,11 @@ function render(){
   const todo = L.rows.filter(r => r.status==="review" || r.status==="blocked" || (r.review && r.review.status==="question")).length;
   const bad = L.rows.filter(r => r.status==="blocked").length;
   const exq = EXS && EXS.exceptions ? EXS.exceptions.filter(e=>!e.info).length : 0;
-  const badge = {led: bad?[bad,""]:null, exd: exq?[exq,"w"]:null, rev: todo?[todo,"w"]:null};
+  const unc = L.rows.filter(r => r.source==="crm" && !r.checks_done).length;
+  const badge = {led: bad?[bad,""]:null, exd: exq?[exq,"w"]:null, chk: unc?[unc,"w"]:null, rev: todo?[todo,"w"]:null};
   $("#nav").innerHTML = NAV.map(([g,items]) => `<div class="ng"><div class="gt">${g}</div>` + items.map(([k,t,n]) =>
     `<button class="ni ${k===TAB?'on':''}" onclick="go('${k}')">${n?`<span class="nn">${n}</span>`:''}${t}${badge[k]?`<span class="bd ${badge[k][1]}">${badge[k][0]}</span>`:''}</button>`).join("") + `</div>`).join("");
-  ({home:vHome, pay:vPay, led:vLed, an:vAn, rev:vRev, exd:vExd, cmp:vCmp, deals:vDeals, mgr:vMgr, cz:vCz, tax:vTax, log:vLog, rules:vRules})[TAB]();
+  ({home:vHome, pay:vPay, led:vLed, an:vAn, rev:vRev, chk:vChk, exd:vExd, cmp:vCmp, deals:vDeals, mgr:vMgr, cz:vCz, tax:vTax, log:vLog, rules:vRules})[TAB]();
   drawDrawer();
   drawIdentity();
 }
@@ -167,7 +168,7 @@ function vPay(){
   if(!L.rows.length){ $("#view").innerHTML = '<div class="card mut">Нет данных за месяц.</div>'; return; }
   const P = L.payroll;
   const tot = {deals:0,delta:0,accrued:0,payable:0,review:0,carry:0,pay:0,paid:0};
-  let h = `<h2>Ведомость ЗП за ${M}</h2><div class="help">Шаг 4. Итог месяца по каждому менеджеру. Сначала смотрим, сколько начислено по сделкам и какая часть уже проверена финотделом («к выплате»), затем — что получает менеджер на руки вместе с окладом и корректировками. Подтверждение ведомости ставится, когда по менеджеру не осталось непроверенных сделок.</div>
+  let h = `<h2>Ведомость ЗП за ${M}</h2><div class="help">Шаг 5. Итог месяца по каждому менеджеру. Сначала смотрим, сколько начислено по сделкам и какая часть уже проверена финотделом («к выплате»), затем — что получает менеджер на руки вместе с окладом и корректировками. Подтверждение ведомости ставится, когда по менеджеру не осталось непроверенных сделок.</div>
   <div class="card scroll"><h3>1. Начислено по сделкам</h3><div class="help">«К выплате» — только проверенные сделки без причин переноса. «На проверке» ждёт отметки финотдела. «Перенос» — нет оплаты, реализации или документа исполнителя: выплатится в следующих месяцах.</div>
   <table><thead>${hd([["Менеджер"],["Сделок","n"],["Дельта","n"],["Начислено","n"],["К выплате","n"],["На проверке","n"],["Перенос","n"],["Ведомость"]])}</thead><tbody>`;
   for(const m of P){
@@ -373,7 +374,7 @@ async function review(id, st){
 function vRev(){
   const todo = L.rows.filter(r => r.status==="review" || r.status==="blocked" || (r.review && r.review.status==="question"));
   const done = L.rows.filter(r => r.review && r.review.status==="ok");
-  let h = `<h2>Проверка финотдела за ${M}</h2><div class="help">Шаг 3. Финансист сверяет сделку с реализацией, поступлением и документом исполнителя и ставит «Проверено» или пишет вопрос. Без отметки сделка остаётся «на проверке» и в «К выплате» не попадает. Перед отметкой введите своё имя вверху страницы.</div>
+  let h = `<h2>Проверка финотдела за ${M}</h2><div class="help">Шаг 4. Финансист сверяет сделку с реализацией, поступлением и документом исполнителя и ставит «Проверено» или пишет вопрос. Без отметки сделка остаётся «на проверке» и в «К выплате» не попадает. Перед отметкой введите своё имя вверху страницы.</div>
    <div class="grid" style="margin-bottom:14px"><div class="step warn"><div class="mut" style="font-size:12px">Ждут проверки</div><div class="big">${todo.length}</div></div>
    <div class="step ok"><div class="mut" style="font-size:12px">Проверено</div><div class="big">${done.length}</div></div>
    <div class="step"><div class="mut" style="font-size:12px">В переносе (проверять рано)</div><div class="big">${L.rows.filter(r=>r.status==='carry').length}</div></div></div>`;
@@ -384,6 +385,39 @@ function vRev(){
   }
   if(!todo.length) h += `<div class="card mut">Непроверенных сделок нет.</div>`;
   $("#view").innerHTML = h;
+}
+
+
+/* ---------- проверка помощников: три «да» по каждой сделке ---------- */
+let CHK_ALL = false;
+const AUTO = {ok:["система: да","t-ok"], no:["система: нет","t-err"], unknown:["не уверена","t-w"], na:["не требуется?","t-w"]};
+function chkCell(r, k){
+  const c = r.checks[k], m = c.manual, a = AUTO[c.auto] || AUTO.unknown;
+  const mine = m ? `<div style="margin-top:4px"><span class="tag ${m.status==='yes'?'t-ok':'t-err'}">${m.status==='yes'?'да':'нет'}</span> <span class="mut" style="font-size:12px">${esc(m.who)}, ${esc(m.ts)}${m.comment?' · '+esc(m.comment):''}</span></div>` : '';
+  return `<td style="min-width:230px;vertical-align:top"><span class="tag ${a[1]}">${a[0]}</span> <span class="mut" style="font-size:12px">${esc(c.auto_text)}</span>${mine}
+    <div style="margin-top:6px"><button class="b" style="padding:3px 12px" onclick="chk('${r.id}','${k}','yes')">Да</button> <button class="b" style="padding:3px 12px;background:var(--err)" onclick="chk('${r.id}','${k}','no')">Нет</button>${m?` <button class="l" onclick="chk('${r.id}','${k}','clear')">снять</button>`:''}</div></td>`;
+}
+function vChk(){
+  const crm = L.rows.filter(r => r.source==="crm");
+  const open = crm.filter(r => !r.checks_done), closed = x => x.stage==="173" || x.stage==="6523";
+  const list = (CHK_ALL ? crm : open).slice().sort((x,y) => (closed(y)-closed(x)) || String(x.date||"").localeCompare(String(y.date||"")));
+  let h = `<h2>Проверка помощников за ${M}</h2><div class="help">По каждой сделке подтвердите три пункта: <b>закрывающие документы заказчику выставлены</b>, <b>оплата поступила в полном объёме</b>, <b>входящие документы от исполнителя получены</b>.
+    Система сама ищет в 1С и подсказывает, но решаете вы: «Да» — подтверждаете, «Нет» — пишете, чего не хватает. <b>Пока по сделке нет трёх «да», она не идёт к выплате</b> (в ведомости остаётся в переносе).</div>
+    <div class="row" style="margin-bottom:10px"><span>Ждут подтверждения: <b>${open.length}</b> из ${crm.length}</span><span class="sp" style="flex:1"></span>
+    <label><input type="checkbox" ${CHK_ALL?'checked':''} onchange="CHK_ALL=this.checked;vChk()"> показать и подтверждённые</label></div>`;
+  if(!list.length) h += `<div class="card mut">${CHK_ALL?'Сделок CRM в этом месяце нет.':'Всё подтверждено.'}</div>`;
+  else h += `<div class="card scroll"><table><tr><th>Сделка</th><th>${CHECK_L.closing}</th><th>${CHECK_L.paid}</th><th>${CHECK_L.exec}</th></tr>` + list.map(r => `<tr>
+    <td style="min-width:200px;vertical-align:top"><b>${esc(lbl(r))}</b><div>${esc(r.customer)||'—'}</div><div class="mut" style="font-size:12px">${esc(r.exec_name)||'исполнитель не указан'}</div>
+      <div class="mut" style="font-size:12px">${r.stage_name?esc(r.stage_name)+' · ':''}${money(r.sum_z)} ₽</div><button class="l" onclick="openDeal('${r.id}')">карточка</button></td>${chkCell(r,'closing')}${chkCell(r,'paid')}${chkCell(r,'exec')}</tr>`).join("") + `</table></div>`;
+  $("#view").innerHTML = h;
+}
+const CHECK_L = {closing:"Закрывающие заказчику выставлены", paid:"Оплата поступила полностью", exec:"Документы от исполнителя получены"};
+async function chk(id, kind, status){
+  let comment = "";
+  if(status === "no"){ comment = (prompt("Чего не хватает? (обязательно)") || "").trim(); if(!comment) return; }
+  const r = await api("check", {deal_id:id, kind, status, comment, who:who()});
+  if(!r.ok){ toast(r.error || "не сохранилось", true); return; }
+  const y = window.scrollY; L = await api("ledger?month="+encodeURIComponent(M)); render(); window.scrollTo(0, y);
 }
 
 /* ---------- оценка аналитика ---------- */

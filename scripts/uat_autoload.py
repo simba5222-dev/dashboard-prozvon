@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
 from datetime import date, datetime, timedelta
@@ -82,10 +83,12 @@ def main() -> int:
     s = Settings()
     conn = uat_test._db(s)
     cl = uat_test._client(s)
-    have = {r[0] for r in conn.execute("SELECT deal_id FROM uat_deals")}
+    have = {r[0]: json.loads(r[1]).get("stage", "") for r in conn.execute("SELECT deal_id, data FROM uat_deals")}
     found, seen = [], set()
     for c in created_candidates(cl, a.since) + [c for st in ("173", "6523") for c in candidates(cl, st, a.since)]:
-        if c["id"] not in have and c["id"] not in seen:
+        # сделка, загруженная при создании, потом дошла до «Период закрыт»/«Работа завершена»: перечитываем, чтобы этап в тесте не устарел
+        stale = c["id"] in have and c["stage"] in ("173", "6523") and have[c["id"]] != c["stage"]
+        if (c["id"] not in have or stale) and c["id"] not in seen:
             seen.add(c["id"])
             found.append(c)
     print(f"кандидатов новых: {len(found)} (в тесте уже {len(have)}), с {a.since}")

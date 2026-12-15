@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS uat_mgr (id INTEGER PRIMARY KEY AUTOINCREMENT, manage
 CREATE TABLE IF NOT EXISTS uat_cz (id INTEGER PRIMARY KEY AUTOINCREMENT, inn TEXT, name TEXT, subj_type TEXT, subject TEXT, rate REAL, start TEXT, note TEXT, deleted INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS uat_meta (k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS uat_review (deal_id TEXT PRIMARY KEY, status TEXT, who TEXT, ts TEXT, comment TEXT, fp TEXT);
+CREATE TABLE IF NOT EXISTS uat_checks (deal_id TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, who TEXT, ts TEXT, comment TEXT, auto TEXT, PRIMARY KEY (deal_id, kind));
 CREATE TABLE IF NOT EXISTS uat_signoff (month TEXT, manager_id TEXT, who TEXT, ts TEXT, comment TEXT, PRIMARY KEY (month, manager_id));
 CREATE TABLE IF NOT EXISTS uat_1c (kind TEXT, key TEXT, data TEXT, PRIMARY KEY (kind, key));
 CREATE TABLE IF NOT EXISTS uat_users (login TEXT PRIMARY KEY, name TEXT, role TEXT);
@@ -973,7 +974,8 @@ def ledger_row(conn, d: dict) -> dict:
             "realiz_no": d.get("realiz_no") or "", "realiz_date": d.get("realiz_date") or "", "exec_doc": d.get("exec_doc") or "",
             "payments": pays, "paid": paid, "pay_state": pay_state, "invoices": _invoices(conn, d["id"]),
             "onec": onec, "exec1c": ex1c, "onec_flags": flags, "reasons": reasons, "status": status, "excel": xl or None, "equipment": xl.get("equipment") if xl else "", "note": xl.get("note") if xl else "",
-            "review": dict(rev) if rev else None, "review_stale": review_stale, "source": "excel" if xl else "crm"}
+            "review": dict(rev) if rev else None, "review_stale": review_stale, "source": "excel" if xl else "crm",
+            "stage": str(d.get("stage") or ""), "stage_name": STAGE_NAMES.get(str(d.get("stage") or ""), "")}
 
 
 # ------------------------------------------------ автопривязка документов исполнителей (этап 1)
@@ -1124,6 +1126,120 @@ def _group_sum_check(rows: list[dict]) -> None:
                 r["onec_flags"].append({"level": "warn", "text": f"реализация {o['number']} {money(o['amount'])} ≠ сумма {len(g)} сделок по ней {money(total)}"})
 
 
+# ------------------------------------------------ проверка помощников (15.12.2026)
+# По каждой сделке CRM помощник подтверждает три вещи; система сама ищет в 1С и ставит подсказку, но решает человек.
+# Без трёх «да» сделка не к выплате (решение владельца): переносится, пока помощник не подтвердит.
+STAGE_NAMES = {"173": "Период закрыт", "6523": "Работа завершена"}
+CHECKS = {"closing": "Закрывающие документы заказчику выставлены",
+          "paid": "Оплата от заказчика поступила в полном объёме",
+          "exec": "Входящие документы от исполнителя получены"}
+CHECK_SHORT = {"closing": "закрывающие заказчику", "paid": "оплата", "exec": "документы исполнителя"}
+
+
+def _auto_checks(r: dict) -> dict:
+    """Подсказки системы по трём пунктам: ok — в 1С/CRM нашлось, no — явно нет, unknown — не смогла определить, na — не требуется."""
+    out = {}
+    o = r.get("onec")
+    sum_z = float(r.get("sum_z") or 0)
+    if o and o.get("found"):
+        txt = f"реализация №{o['number']} от {o['date']} на {money(o['amount'])}"
+        if not o.get("posted"):
+            out["closing"] = ("no", txt + " — в 1С не проведена")
+        elif sum_z and abs(float(o["amount"] or 0) - sum_z) > 1 and not o.get("shared_with"):
+            out["closing"] = ("unknown", txt + f", а сумма сделки {money(sum_z)}")
+        else:
+            out["closing"] = ("ok", txt)
+    elif r.get("realiz_no") and str(r["realiz_no"]).strip().lower() not in NO_DOC:
+        out["closing"] = ("unknown", f"в сделке указана реализация {r['realiz_no']}, но в выгрузке 1С её нет" + (f" ({o['note']})" if o and o.get("note") else ""))
+    else:
+        out["closing"] = ("no", "в сделке нет номера реализации, в 1С не найдена")
+    paid = float(r.get("paid") or 0)
+    if o and o.get("found") and o.get("amount"):
+        paid = max(paid, float(o.get("paid") or 0))
+        need = float(o["amount"])
+    else:
+        need = sum_z
+    if need and paid >= need - 1:
+        out["paid"] = ("ok", f"оплачено {money(paid)} из {money(need)}")
+    elif paid > 0:
+        out["paid"] = ("no", f"оплачено {money(paid)} из {money(need)} — не хватает {money(need - paid)}")
+    else:
+        out["paid"] = ("no", "оплат от заказчика нет")
+    a, inn = r.get("exec_auto"), str(r.get("exec_inn") or "").strip()
+    doc = (a or {}).get("doc")
+    xd = str(r.get("exec_doc") or "").strip()
+    if not inn or inn == "-":
+        out["exec"] = ("na", "исполнитель не указан (своя техника или без исполнителя) — подтвердите, что документы не нужны")
+    elif doc and doc.get("posted") and a.get("status") in ("linked", "twin"):
+        out["exec"] = ("ok", f"документ №{doc['number']} от {doc['date']} на {money(doc['amount'])} ({r.get('exec_name') or inn})")
+    elif xd and xd.lower() not in NO_DOC:
+        out["exec"] = ("unknown", f"в сделке указан документ {xd}, в 1С не подтверждён")
+    else:
+        out["exec"] = ("no", f"документа от исполнителя {r.get('exec_name') or inn} в 1С не найдено")
+    return out
+
+
+def _apply_checks(conn, rows: list[dict]) -> None:
+    """Подтверждения помощников и их влияние на статус сделки (только для сделок из CRM: строки Excel — архив)."""
+    man: dict[str, dict] = {}
+    for x in conn.execute("SELECT * FROM uat_checks").fetchall():
+        man.setdefault(x["deal_id"], {})[x["kind"]] = dict(x)
+    for r in rows:
+        if r.get("source") != "crm":
+            continue
+        auto = _auto_checks(r)
+        mine = man.get(r["id"], {})
+        r["checks"] = {k: {"label": CHECKS[k], "auto": auto[k][0], "auto_text": auto[k][1], "manual": mine.get(k)} for k in CHECKS}
+        no = [CHECK_SHORT[k] for k in CHECKS if (mine.get(k) or {}).get("status") == "no"]
+        miss = [CHECK_SHORT[k] for k in CHECKS if k not in mine]
+        for k in CHECKS:
+            m = mine.get(k)
+            if m and m["status"] == "yes" and m.get("auto") and m["auto"] != auto[k][0] and auto[k][0] == "no":
+                r["onec_flags"].append({"level": "warn", "text": f"«{CHECK_SHORT[k]}»: помощник подтвердил ({m['who']}, {m['ts']}), но теперь данные говорят обратное — {auto[k][1]}. Перепроверьте"})
+        r["checks_done"] = not no and not miss
+        if no:
+            r["reasons"].append("помощник: нет — " + ", ".join(no))
+        if miss:
+            r["reasons"].append("не подтверждено помощником: " + ", ".join(miss))
+        if (no or miss) and r["status"] != "blocked":
+            r["status"] = "carry"
+
+
+@router.post("/uat-test/api/check")
+async def api_check(request: Request):
+    """Отметка помощника по сделке: kind — closing/paid/exec, status — yes/no/clear. «Нет» — только с комментарием."""
+    body = await request.json()
+    conn = _db(request.app.state.settings)
+    did, kind, st = str(body.get("deal_id") or ""), str(body.get("kind") or ""), str(body.get("status") or "")
+    who = str(body.get("who") or "").strip()
+    if not who or who == "не указано":
+        return JSONResponse({"ok": False, "error": "укажите своё имя вверху страницы — без него отметка не ставится"}, status_code=400)
+    if kind not in CHECKS or st not in ("yes", "no", "clear"):
+        return JSONResponse({"ok": False, "error": "неизвестный пункт или статус"}, status_code=400)
+    if not conn.execute("SELECT 1 FROM uat_deals WHERE deal_id=?", (did,)).fetchone():
+        return JSONResponse({"ok": False, "error": "сделки нет в тесте"}, status_code=404)
+    comment = str(body.get("comment") or "").strip()[:300]
+    if st == "no" and not comment:
+        return JSONResponse({"ok": False, "error": "для «нет» напишите, чего не хватает"}, status_code=400)
+    old = conn.execute("SELECT status, who, comment FROM uat_checks WHERE deal_id=? AND kind=?", (did, kind)).fetchone()
+    if st == "clear":
+        conn.execute("DELETE FROM uat_checks WHERE deal_id=? AND kind=?", (did, kind))
+    else:
+        row = conn.execute("SELECT data FROM uat_deals WHERE deal_id=?", (did,)).fetchone()
+        auto = ""
+        try:
+            d = json.loads(row["data"])
+            rr = ledger_row(conn, d)
+            auto = _auto_checks(rr)[kind][0]
+        except Exception:  # noqa: BLE001 — подсказка не обязательна для сохранения отметки
+            logger.exception("подсказка проверки сделки %s", did)
+        conn.execute("INSERT OR REPLACE INTO uat_checks (deal_id, kind, status, who, ts, comment, auto) VALUES (?,?,?,?,?,?,?)",
+                     (did, kind, st, who, datetime.now().strftime("%Y-%m-%d %H:%M"), comment, auto))
+    _log(conn, who, f"проверка помощника «{CHECK_SHORT[kind]}», сделка {did}", dict(old) if old else None, st, comment)
+    conn.commit()
+    return {"ok": True}
+
+
 def month_rows(conn, month: str) -> list[dict]:
     out = []
     for r in conn.execute("SELECT data, loaded_at FROM uat_deals").fetchall():
@@ -1135,6 +1251,7 @@ def month_rows(conn, month: str) -> list[dict]:
     _group_sum_check(out)
     res = auto_link_executor_docs(conn, out)
     _apply_auto_docs(out)
+    _apply_checks(conn, out)
     _EXC_CACHE[month] = res["exceptions"]
     return sorted(out, key=lambda x: (x["date"] or "", str(x["number"])))
 
