@@ -41,13 +41,24 @@ def pick_report(docs: list[dict[str, Any]]) -> dict[str, Any] | None:
     return max(pool, key=lambda d: d["attributes"].get("created-at") or "")
 
 
+def monitoring_days(customs: dict[str, Any]) -> list:
+    """Дни, записанные в «Мониторинге» сделки (слоты custom-478…508, строка «ДД.ММ.ГГГГ / часы З / часы И»), по возрастанию."""
+    from app.narabotka_report import _entry_dates
+    return sorted(_entry_dates(customs or {}))
+
+
 def build_text(deal: dict[str, Any], deal_id: str, *, client_name: str, inn: str, transports: list[str], performer: str,
                managers: list[str]) -> str:
     a = deal.get("attributes") or {}
     cu = a.get("customs") or {}
     body = plain(a.get("description") or "")
-    start, end = ru_date(cu.get("custom-11912")), ru_date(cu.get("custom-11913"))
-    period = start if start == end or not end else f"{start} – {end}"
+    days = monitoring_days(cu)
+    if days:     # решение владельца 15.12.2026: период работ в УПД — по «Мониторингу» (первый и последний записанный день)
+        start, end = days[0].strftime("%d.%m.%Y"), days[-1].strftime("%d.%m.%Y")
+        period = start if start == end else f"{start} – {end}"
+    else:
+        start, end = ru_date(cu.get("custom-11912")), ru_date(cu.get("custom-11913"))
+        period = (start if start == end or not end else f"{start} – {end}") + " (из полей сделки: «Мониторинг» не заполнен)"
     try:
         hours = f"{float(cu.get('custom-11379')):g}"
     except (TypeError, ValueError):
