@@ -328,7 +328,7 @@ def process(conn: sqlite3.Connection, s: Any, client: Any, deal_id: str, *, noti
         docs = client.get(f"deals/{deal_id}/documents").get("data") or []
         if getattr(s, "period_upd_auto", False) and pick_report(docs) is None:
             return reject_closing(conn, s, client, deal, deal_id, stage_id, no_report_reason_text(docs), notify, who="система")
-        upd = "рапорт найден" if pick_report(docs) else "рапорта в «Документах» нет"
+        upd = "рапорт найден" if pick_report(docs) else "рапорта во вкладке «Файлы» нет"
         if getattr(s, "period_upd_auto", False):
             upd = _send_upd(conn, s, deal_id, upd)
         will_create = stage_id == STAGE_PERIOD_CLOSED and bool(getattr(s, "period_create_deal", False))
@@ -772,7 +772,7 @@ def reject_closing(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str
     conn.commit()
     if ok:
         text = (f"⛔ Сделка №{number} возвращена на этап «{stage_name}»: {reason}.\n{manager_line(client, deal)}"
-                f"Прикрепите рапорт во вкладку «Документы» и снова переведите сделку на «{STAGE_NAMES.get(stage_id, stage_id)}».\n{DEAL_URL.format(deal_id)}")
+                f"Прикрепите рапорт во вкладку «Файлы» и снова переведите сделку на «{STAGE_NAMES.get(stage_id, stage_id)}».\n{DEAL_URL.format(deal_id)}")
     else:
         text = (f"⛔ По сделке №{number} {reason}, но вернуть этап «{stage_name}» не удалось: {note}.\n{manager_line(client, deal)}"
                 f"Верните этап вручную и прикрепите рапорт.\n{DEAL_URL.format(deal_id)}")

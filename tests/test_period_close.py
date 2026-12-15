@@ -205,7 +205,7 @@ def test_missing_hours_is_a_warning_not_a_guess(env):
 
 
 def test_report_without_report_file_says_so(env):
-    assert "рапорта в «Документах» нет" in run(env, CRM())
+    assert "рапорта во вкладке «Файлы» нет" in run(env, CRM())
     env.conn.execute("DELETE FROM period_closings"); env.conn.commit()
     assert "рапорт найден" in run(env, CRM(docs=[{"attributes": {"name": "Рапорт.pdf", "download-link": "http://x"}}]))
 
