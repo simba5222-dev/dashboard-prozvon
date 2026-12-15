@@ -287,3 +287,10 @@ def test_old_finished_rows_are_cleaned_after_30_days(env):
     env.conn.commit()
     pc.sweep(env.conn, env.s, StageCRM([]), env.sent.append); pc.sweep(env.conn, env.s, StageCRM([]), env.sent.append)
     assert env.conn.execute("SELECT count(*) FROM period_closings WHERE stage_id='6523'").fetchone()[0] == 0
+
+
+def test_owner_copy_not_duplicated_when_manager_is_owner(monkeypatch):
+    from app import period_close as pc
+    assert pc._same_as_owner(type("S", (), {"period_notify_user": "42"})(), 42)
+    assert not pc._same_as_owner(type("S", (), {"period_notify_user": "42"})(), 7)
+    assert not pc._same_as_owner(type("S", (), {"period_notify_user": ""})(), 42) and not pc._same_as_owner(type("S", (), {"period_notify_user": "42"})(), None)

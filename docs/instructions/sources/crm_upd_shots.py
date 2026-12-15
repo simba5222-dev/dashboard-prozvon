@@ -43,3 +43,14 @@ with sync_playwright() as p:
     pg.goto('https://app.synergycrm.ru/deals/3644192'); pg.wait_for_timeout(7000)
     pg.screenshot(path=OUT+'u5_monitor.png', clip={'x':0,'y':100,'width':405,'height':260})
     b.close()
+
+# 6. Мониторинг: форма записи дня (ничего не сохраняем)
+with sync_playwright() as p:
+    b=p.chromium.launch(); ctx=b.new_context(viewport={'width':1440,'height':900},locale='ru-RU',storage_state='/tmp/claude-1001/s/626521537189/scratchpad/crm/state.json'); pg=ctx.new_page()
+    pg.goto('https://app.synergycrm.ru/deals/3644289'); pg.wait_for_timeout(7000)
+    pg.mouse.move(250,180); pg.wait_for_timeout(500)
+    pg.screenshot(path=OUT+'u6_pencil.png', clip={'x':0,'y':100,'width':405,'height':140})
+    pg.mouse.click(361,178); pg.wait_for_timeout(2500)
+    mk(pg,'ДЕКАБРЬ 2026',1,dx=-34); mk(pg,'Кол-во часов заказчика:',2,dx=-34); mk(pg,'Кол-во часов исполнителя:',3,dx=-34); mk(pg,'Сохранить',4,dx=-34)
+    pg.screenshot(path=OUT+'u6_form.png', clip={'x':380,'y':48,'width':680,'height':390})
+    b.close()

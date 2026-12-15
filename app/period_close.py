@@ -776,21 +776,29 @@ def reject_closing(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str
     else:
         text = (f"⛔ По сделке №{number} {reason}, но вернуть этап «{stage_name}» не удалось: {note}.\n{manager_line(client, deal)}"
                 f"Верните этап вручную и прикрепите рапорт.\n{DEAL_URL.format(deal_id)}")
-    _tell_manager(conn, s, client, deal, text)
-    if notify:
+    sent = _tell_manager(conn, s, client, deal, text)
+    if notify and not _same_as_owner(s, sent):
         notify(text)
     return text
 
 
-def _tell_manager(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str, Any], text: str) -> None:
+def _same_as_owner(s: Any, sent: Any) -> bool:
+    """Менеджер, которому только что написали, — сам получатель отчётов владельца (владелец ведёт сделки сам): копию не дублируем."""
+    owner = str(getattr(s, "period_notify_user", "") or "")
+    return bool(sent) and bool(owner) and str(sent) == owner
+
+
+def _tell_manager(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str, Any], text: str) -> Any:
     try:
         from app.invoice_request import send_to_manager
         sent = send_to_manager(conn, s, client, deal, text)
         # 07.12.2026: раньше «не подключил MAX» и «отправлено» выглядели в журнале одинаково — никак
         logger.info("период: сообщение менеджеру по сделке %s: %s", deal.get("id") or (deal.get("attributes") or {}).get("number"),
                     "отправлено" if sent else "НЕ отправлено (нет ответственного или не подключил бота MAX)")
+        return sent
     except Exception:  # noqa: BLE001
         logger.exception("период: сообщение менеджеру")
+        return None
 
 
 def notify_owner(s: Any, text: str) -> None:
@@ -873,6 +881,7 @@ def helper_rejected(conn: sqlite3.Connection, s: Any, client: Any, deal_id: str,
         manager = (f"⛔ Помощник ({who}) сообщил по сделке №{number}: {reason}. Вернуть этап «{stage_name}» не удалось: {note}.\n{manager_line(client, deal)}"
                    + (f"Отменено:\n{done}\n" if done else "") + f"Верните этап вручную.\n{DEAL_URL.format(deal_id)}")
         group = f"⚠️ Сделка №{number}: этап вернуть не удалось ({note}). Менеджер и владелец уведомлены."
-    _tell_manager(conn, s, client, deal, manager)
-    notify_owner(s, manager)
+    sent = _tell_manager(conn, s, client, deal, manager)
+    if not _same_as_owner(s, sent):
+        notify_owner(s, manager)
     return group

@@ -258,7 +258,7 @@ def confirm_text(company: str, transports: list[str], total: float | None, deliv
     return f"Заявка на оформление счёта для «{company or 'клиент не указан'}» за «{what}» {price_txt} отправлена."
 
 
-def send_to_manager(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str, Any], text: str) -> bool:
+def send_to_manager(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str, Any], text: str):
     """Личное сообщение ответственному по сделке менеджеру. Не подключил бота MAX — молча False (бот не может писать первым)."""
     from app.invoice_max import Max, manager_for_user, max_id_of
     uid = (((deal.get("relationships") or {}).get("responsible") or {}).get("data") or {}).get("id")
@@ -270,7 +270,7 @@ def send_to_manager(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[st
     if mid is None:
         return False
     Max(s.max_token, s.max_api).send(user_id=mid, text=text)
-    return True
+    return mid      # кому ушло: по этому id отличают «менеджер и есть владелец» (тогда копию владельцу не дублируем)
 
 
 def confirm_to_manager(conn: sqlite3.Connection, s: Any, client: Any, deal: dict[str, Any], deal_id: str, company: str,
