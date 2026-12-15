@@ -51,6 +51,6 @@ with sync_playwright() as p:
     pg.mouse.move(250,180); pg.wait_for_timeout(500)
     pg.screenshot(path=OUT+'u6_pencil.png', clip={'x':0,'y':100,'width':405,'height':140})
     pg.mouse.click(361,178); pg.wait_for_timeout(2500)
-    mk(pg,'ДЕКАБРЬ 2026',1,dx=-34); mk(pg,'Кол-во часов заказчика:',2,dx=-34); mk(pg,'Кол-во часов исполнителя:',3,dx=-34); mk(pg,'Сохранить',4,dx=-34)
+    pg.evaluate("([x,y,n])=>{const d=document.createElement('div');d.textContent=n;d.style.cssText=`position:fixed;z-index:99999;left:${x}px;top:${y}px;width:26px;height:26px;border-radius:13px;background:#e11d2e;color:#fff;font:700 15px Arial;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px #fff`;document.body.appendChild(d)}",[385,258,'1']); mk(pg,'Кол-во часов заказчика:',2,dx=-34); mk(pg,'Кол-во часов исполнителя:',3,dx=-34); pg.evaluate("([x,y,n])=>{const d=document.createElement('div');d.textContent=n;d.style.cssText=`position:fixed;z-index:99999;left:${x}px;top:${y}px;width:26px;height:26px;border-radius:13px;background:#e11d2e;color:#fff;font:700 15px Arial;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px #fff`;document.body.appendChild(d)}",[640,396,'4'])
     pg.screenshot(path=OUT+'u6_form.png', clip={'x':380,'y':48,'width':680,'height':390})
     b.close()
